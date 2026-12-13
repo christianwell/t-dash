@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
 	"net/url"
@@ -23,8 +27,13 @@ type spotifyToken struct {
 }
 
 type spotifyTrack struct {
-	Title  string `json:"title"`
-	Artist string `json:"artist"`
+	Title      string      `json:"title"`
+	Artist     string      `json:"artist"`
+	ProgressMs int64       `json:"progressMs"`
+	DurationMs int64       `json:"durationMs"`
+	ArtworkURL string      `json:"artworkUrl,omitempty"`
+	Artwork    image.Image `json:"-"`
+	progressAt time.Time
 }
 
 type spotifyAPIError int
@@ -43,6 +52,8 @@ type spotifyService struct {
 	mu                        sync.Mutex
 	token                     spotifyToken
 	track                     *spotifyTrack
+	artworkURL                string
+	artwork                   image.Image
 	status                    string
 	state, verifier, redirect string
 	stateExpires              time.Time
@@ -105,6 +116,7 @@ func (s *spotifyService) setClientID(clientID string) error {
 	}
 	s.mu.Lock()
 	s.clientID, s.token, s.track, s.status = clientID, spotifyToken{}, nil, "disconnected"
+	s.artworkURL, s.artwork = "", nil
 	s.state, s.verifier, s.redirect = "", "", ""
 	s.mu.Unlock()
 	return nil
@@ -117,6 +129,17 @@ func (s *spotifyService) snapshot() (*spotifyTrack, string) {
 		return nil, s.status
 	}
 	copy := *s.track
+	if !copy.progressAt.IsZero() {
+		if elapsed := time.Since(copy.progressAt).Milliseconds(); elapsed > 0 {
+			copy.ProgressMs += elapsed
+		}
+	}
+	if copy.ProgressMs < 0 {
+		copy.ProgressMs = 0
+	}
+	if copy.DurationMs > 0 && copy.ProgressMs > copy.DurationMs {
+		copy.ProgressMs = copy.DurationMs
+	}
 	return &copy, s.status
 }
 
@@ -217,8 +240,41 @@ func (s *spotifyService) disconnect() error {
 		return err
 	}
 	s.token, s.track, s.status = spotifyToken{}, nil, "disconnected"
+	s.artworkURL, s.artwork = "", nil
 	s.state, s.verifier, s.redirect = "", "", ""
 	return nil
+}
+
+func (s *spotifyService) fetchArtwork(ctx context.Context, artworkURL string) image.Image {
+	if artworkURL == "" {
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, artworkURL, nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	const maxArtworkBytes = 5 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxArtworkBytes+1))
+	if err != nil || len(data) > maxArtworkBytes {
+		return nil
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 4*1024*1024 {
+		return nil
+	}
+	artwork, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	return artwork
 }
 
 func (s *spotifyService) run(ctx context.Context, configPath string) {
@@ -296,12 +352,21 @@ func (s *spotifyService) refresh(ctx context.Context) {
 		return
 	}
 	var result struct {
-		Playing bool `json:"is_playing"`
-		Item    struct {
-			Name    string `json:"name"`
-			Artists []struct {
+		Playing    bool  `json:"is_playing"`
+		ProgressMs int64 `json:"progress_ms"`
+		Item       struct {
+			Name       string `json:"name"`
+			DurationMs int64  `json:"duration_ms"`
+			Artists    []struct {
 				Name string `json:"name"`
 			} `json:"artists"`
+			Album struct {
+				Images []struct {
+					URL    string `json:"url"`
+					Width  int    `json:"width"`
+					Height int    `json:"height"`
+				} `json:"images"`
+			} `json:"album"`
 			Show struct {
 				Name string `json:"name"`
 			} `json:"show"`
@@ -323,7 +388,36 @@ func (s *spotifyService) refresh(ctx context.Context) {
 	if len(result.Item.Artists) > 0 {
 		artist = result.Item.Artists[0].Name
 	}
+	artworkURL, artworkDistance := "", 0
+	for _, candidate := range result.Item.Album.Images {
+		if candidate.URL == "" {
+			continue
+		}
+		size := candidate.Width
+		if size == 0 {
+			size = candidate.Height
+		}
+		distance := size - 300
+		if distance < 0 {
+			distance = -distance
+		}
+		if artworkURL == "" || distance < artworkDistance {
+			artworkURL, artworkDistance = candidate.URL, distance
+		}
+	}
+	progressAt := time.Now()
+	if artworkURL != s.artworkURL {
+		s.artwork = s.fetchArtwork(ctx, artworkURL)
+		s.artworkURL = artworkURL
+		if s.artwork == nil {
+			s.artworkURL = ""
+		}
+	}
 	s.mu.Lock()
-	s.track, s.status = &spotifyTrack{Title: result.Item.Name, Artist: artist}, "live"
+	s.track, s.status = &spotifyTrack{
+		Title: result.Item.Name, Artist: artist,
+		ProgressMs: max(result.ProgressMs, 0), DurationMs: max(result.Item.DurationMs, 0),
+		ArtworkURL: artworkURL, Artwork: s.artwork, progressAt: progressAt,
+	}, "live"
 	s.mu.Unlock()
 }

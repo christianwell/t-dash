@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	imagedraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
@@ -65,12 +66,9 @@ func (p *painter) rect(r image.Rectangle, c color.Color) {
 	draw.Draw(p.img, r, image.NewUniform(c), image.Point{}, draw.Src)
 }
 
-func (p *painter) rounded(r image.Rectangle, radius float32, c color.Color) {
-	if r.Empty() {
-		return
-	}
-	v := vector.NewRasterizer(r.Dx(), r.Dy())
-	w, h := float32(r.Dx()), float32(r.Dy())
+func roundedRasterizer(width, height int, radius float32) *vector.Rasterizer {
+	v := vector.NewRasterizer(width, height)
+	w, h := float32(width), float32(height)
 	v.MoveTo(radius, 0)
 	v.LineTo(w-radius, 0)
 	v.QuadTo(w, 0, w, radius)
@@ -81,7 +79,25 @@ func (p *painter) rounded(r image.Rectangle, radius float32, c color.Color) {
 	v.LineTo(0, radius)
 	v.QuadTo(0, 0, radius, 0)
 	v.ClosePath()
-	v.Draw(p.img, r, image.NewUniform(c), image.Point{})
+	return v
+}
+
+func (p *painter) rounded(r image.Rectangle, radius float32, c color.Color) {
+	if r.Empty() {
+		return
+	}
+	roundedRasterizer(r.Dx(), r.Dy(), radius).Draw(p.img, r, image.NewUniform(c), image.Point{})
+}
+
+func (p *painter) artwork(r image.Rectangle, source image.Image) {
+	if r.Empty() || source == nil {
+		return
+	}
+	scaled := image.NewRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
+	imagedraw.CatmullRom.Scale(scaled, scaled.Bounds(), source, source.Bounds(), imagedraw.Src, nil)
+	mask := image.NewAlpha(scaled.Bounds())
+	roundedRasterizer(r.Dx(), r.Dy(), 7).Draw(mask, mask.Bounds(), image.NewUniform(color.White), image.Point{})
+	draw.DrawMask(p.img, r, scaled, image.Point{}, mask, image.Point{}, draw.Over)
 }
 
 func (p *painter) text(x, y, size int, bold bool, label string, col color.Color, maxWidth int) {
@@ -147,13 +163,17 @@ func (p *painter) renderWithServices(layout Layout, now time.Time, service *weat
 				p.agenda(r, w, accent, events, status, now)
 			}
 		case "music":
-			p.rounded(r, 20, card)
-			if spotify == nil {
-				p.widget(r, w, accent)
-			} else {
-				track, status := spotify.snapshot()
-				p.music(r, w, accent, track, status)
+			radius := float32(20)
+			if r.Dy() <= 200 {
+				radius = 12
 			}
+			p.rounded(r, radius, card)
+			var track *spotifyTrack
+			status := "disconnected"
+			if spotify != nil {
+				track, status = spotify.snapshot()
+			}
+			p.music(r, w, accent, track, status)
 		default:
 			p.rounded(r, 20, card)
 			p.widget(r, w, accent)
@@ -162,36 +182,90 @@ func (p *painter) renderWithServices(layout Layout, now time.Time, service *weat
 }
 
 func (p *painter) music(r image.Rectangle, w Widget, accent color.RGBA, track *spotifyTrack, status string) {
-	x, y := r.Min.X+38, r.Min.Y
-	if r.Dy() <= 200 {
-		x, y = r.Min.X+30, r.Min.Y+27
-	}
-	label, title, artist := "● DEMO", widgetLine(w, 0, "Stille aftener"), widgetLine(w, 1, "Demoartist · eksempel, ikke live")
+	label, title, artist := "SPOTIFY · DEMO", widgetLine(w, 0, "Stille aftener"), widgetLine(w, 1, "Demoartist · eksempel, ikke live")
 	switch status {
 	case "live":
-		label = "● SPOTIFY · LIVE"
+		label = "SPOTIFY · LIVE"
 		if track != nil {
 			title, artist = track.Title, track.Artist
 		}
 	case "idle":
-		label, title, artist = "● SPOTIFY", "Intet spiller lige nu", "Start musik på en af dine enheder"
+		label, title, artist = "SPOTIFY", "Intet spiller lige nu", "Start musik på en af dine enheder"
 	case "loading":
-		label, title, artist = "● SPOTIFY", "Henter musik …", ""
+		label, title, artist = "SPOTIFY", "Henter musik …", ""
 	case "offline":
-		label, title, artist = "● SPOTIFY · OFFLINE", "Musik ikke tilgængelig", "Prøver igen om lidt"
+		label, title, artist = "SPOTIFY · OFFLINE", "Musik ikke tilgængelig", "Prøver igen om lidt"
 	case "reauthorize":
-		label, title, artist = "● SPOTIFY · OFFLINE", "Forbind Spotify igen", "Åbn editoren på din computer"
+		label, title, artist = "SPOTIFY · OFFLINE", "Forbind Spotify igen", "Åbn editoren på din computer"
 	}
 	if r.Dy() <= 200 {
-		p.rounded(image.Rect(x, y, x+118, y+118), 13, color.RGBA{53, 77, 66, 255})
-		p.text(x+145, y+30, 20, false, label, accent, r.Dx()-200)
-		p.text(x+145, y+72, 38, false, title, white, r.Dx()-200)
-		p.text(x+145, y+110, 26, false, artist, muted, r.Dx()-200)
+		x, y := r.Min.X, r.Min.Y
+		artBounds := image.Rect(x+15, y+18, x+147, y+150)
+		if track != nil && track.Artwork != nil {
+			p.artwork(artBounds, track.Artwork)
+		} else {
+			p.rounded(artBounds, 7, color.RGBA{42, 57, 50, 255})
+			p.rounded(image.Rect(x+93, y+50, x+100, y+112), 3, accent)
+			p.rounded(image.Rect(x+93, y+50, x+122, y+58), 3, accent)
+			p.rounded(image.Rect(x+68, y+99, x+97, y+124), 14, accent)
+		}
+
+		contentX := x + 155
+		p.rounded(image.Rect(contentX, y+32, contentX+13, y+45), 7, accent)
+		p.text(contentX+22, y+45, 20, false, label, accent, r.Max.X-contentX-52)
+
+		progressMs, durationMs := int64(0), int64(0)
+		if track != nil {
+			progressMs, durationMs = track.ProgressMs, track.DurationMs
+		} else if status == "disconnected" {
+			durationMs = 142000
+		}
+		showProgress := durationMs > 0 && (status == "live" || status == "disconnected")
+		textLimit := r.Max.X - contentX - 30
+		progressX, progressWidth := contentX+400, 282
+		if showProgress {
+			right := r.Max.X - 30
+			if progressX+progressWidth > right {
+				progressX = right - progressWidth
+			}
+			if progressX < contentX+180 {
+				progressX = contentX + 180
+				progressWidth = right - progressX
+			}
+			textLimit = progressX - contentX - 30
+		}
+		p.text(contentX, y+92, 34, false, title, white, textLimit)
+		p.text(contentX, y+126, 23, false, artist, muted, textLimit)
+		if !showProgress {
+			return
+		}
+
+		progressMs = max(0, min(progressMs, durationMs))
+		p.rounded(image.Rect(progressX, y+107, progressX+progressWidth, y+110), 2, color.RGBA{87, 87, 98, 255})
+		if elapsedWidth := int(math.Round(float64(progressWidth) * float64(progressMs) / float64(durationMs))); elapsedWidth > 0 {
+			p.rounded(image.Rect(progressX, y+107, progressX+elapsedWidth, y+110), 2, accent)
+		}
+		times := playbackTime(progressMs) + " / " + playbackTime(durationMs)
+		timeWidth := font.MeasureString(p.faces["Regular20"], times).Ceil()
+		timeX := progressX + (progressWidth-timeWidth)/2
+		if timeWidth > progressWidth {
+			timeX = progressX
+		}
+		p.text(timeX, y+134, 20, false, times, muted, progressWidth)
 		return
 	}
-	p.text(x, y+53, 23, false, label, accent, r.Dx()-76)
+	x, y := r.Min.X+38, r.Min.Y
+	p.text(x, y+53, 23, false, "● "+label, accent, r.Dx()-76)
 	p.text(x, y+152, 44, false, title, white, r.Dx()-76)
 	p.text(x, y+214, 29, false, artist, muted, r.Dx()-76)
+}
+
+func playbackTime(milliseconds int64) string {
+	seconds := max(milliseconds/1000, 0)
+	if seconds >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
+	}
+	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
 }
 
 func (p *painter) agenda(r image.Rectangle, w Widget, accent color.RGBA, events []CalendarEvent, status string, now time.Time) {
@@ -345,7 +419,7 @@ func (p *painter) widget(r image.Rectangle, w Widget, accent color.RGBA) {
 		return
 	}
 	p.rounded(image.Rect(r.Max.X-52, y+38, r.Max.X-42, y+48), 5, accent)
-	titles := map[string]string{"agenda": "KOMMENDE", "tasks": "OPGAVER", "music": "SPILLER NU", "activity": "GITHUB & AMP", "spending": "AI-FORBRUG", "system": "SYSTEM"}
+	titles := map[string]string{"agenda": "KOMMENDE", "tasks": "OPGAVER", "activity": "GITHUB & AMP", "spending": "AI-FORBRUG", "system": "SYSTEM"}
 	title := titles[w.Type]
 	if w.Title != "" {
 		title = w.Title
@@ -365,9 +439,6 @@ func (p *painter) widget(r image.Rectangle, w Widget, accent color.RGBA) {
 		p.text(x, y+139, 38, false, "○  "+widgetLine(w, 0, "Skriv oplæg til mødet"), white, limit)
 		p.text(x, y+219, 38, false, "○  "+widgetLine(w, 1, "Gennemgå noter"), white, limit)
 		p.text(x, y+299, 38, false, "○  "+widgetLine(w, 2, "Send opfølgning"), white, limit)
-	case "music":
-		p.text(x, y+152, 44, false, widgetLine(w, 0, "Stille aftener"), white, limit)
-		p.text(x, y+214, 29, false, widgetLine(w, 1, "Demoartist"), muted, limit)
 	case "activity":
 		p.text(x, y+150, 52, false, widgetLine(w, 0, "Ingen aktivitet"), white, limit)
 		p.text(x, y+214, 29, false, widgetLine(w, 1, "Ingen konto tilsluttet"), muted, limit)
@@ -383,10 +454,6 @@ func (p *painter) compact(r image.Rectangle, w Widget, accent color.RGBA) {
 	x, y := r.Min.X+30, r.Min.Y+27
 	p.rounded(image.Rect(r.Max.X-40, r.Min.Y+28, r.Max.X-30, r.Min.Y+38), 5, accent)
 	switch w.Type {
-	case "music":
-		p.rounded(image.Rect(x, y, x+118, y+118), 13, color.RGBA{129, 91, 76, 255})
-		p.text(x+145, y+50, 38, false, widgetLine(w, 0, "Stille aftener"), white, r.Dx()-175)
-		p.text(x+145, y+90, 26, false, widgetLine(w, 1, "Demoartist · eksempel, ikke live"), muted, r.Dx()-175)
 	case "system":
 		p.text(x, y+47, 34, false, widgetLine(w, 0, "Systemstatus"), white, r.Dx()-60)
 		p.text(x, y+95, 26, false, widgetLine(w, 1, "Ingen live-status"), muted, r.Dx()-60)

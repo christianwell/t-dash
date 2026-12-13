@@ -142,7 +142,7 @@ async function refreshSpotifyStatus() {
     $('spotify-disconnect').hidden = data.status === 'disconnected'
     spotifyConnected = data.status !== 'disconnected'
     $('lines').hidden = spotifyConnected
-    const token = data.status + (data.track?.title || '') + (data.track?.artist || '')
+    const token = data.status + (data.track?.title || '') + (data.track?.artist || '') + (data.track?.artworkUrl || '') + Math.floor((data.track?.progressMs || 0) / 1000)
     if (spotifyStatusToken !== token) { spotifyStatusToken = token; schedulePreview() }
   } catch { $('spotify-status').textContent = 'Spotify-status kunne ikke hentes.' }
 }

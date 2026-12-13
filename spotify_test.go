@@ -6,6 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +24,7 @@ func TestSpotifyAuthorizationPlaybackAndRecovery(t *testing.T) {
 	const clientID = "dashboard-client"
 	var expectedChallenge, accessToken string
 	tokenRequests := 0
+	artworkRequests := 0
 	playbackStatus := http.StatusOK
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -56,6 +61,13 @@ func TestSpotifyAuthorizationPlaybackAndRecovery(t *testing.T) {
 			default:
 				t.Errorf("unexpected grant: %q", r.Form.Get("grant_type"))
 			}
+		case "/artwork.png":
+			artworkRequests++
+			artwork := image.NewRGBA(image.Rect(0, 0, 300, 300))
+			draw.Draw(artwork, artwork.Bounds(), image.NewUniform(color.RGBA{R: 120, G: 75, B: 55, A: 255}), image.Point{}, draw.Src)
+			if err := png.Encode(w, artwork); err != nil {
+				t.Error(err)
+			}
 		case "/currently-playing":
 			if r.Header.Get("Authorization") != "Bearer "+accessToken {
 				t.Errorf("wrong access token: %q", r.Header.Get("Authorization"))
@@ -64,7 +76,7 @@ func TestSpotifyAuthorizationPlaybackAndRecovery(t *testing.T) {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
-			fmt.Fprint(w, `{"is_playing":true,"item":{"name":"Kager og kaffe","artists":[{"name":"Demoartist"}]}}`)
+			fmt.Fprintf(w, `{"is_playing":true,"progress_ms":12000,"item":{"name":"Kager og kaffe","duration_ms":142000,"artists":[{"name":"Demoartist"}],"album":{"images":[{"url":%q,"width":640,"height":640},{"url":%q,"width":300,"height":300}]}}}`, "http://"+r.Host+"/unused.png", "http://"+r.Host+"/artwork.png")
 		default:
 			http.NotFound(w, r)
 		}
@@ -95,6 +107,15 @@ func TestSpotifyAuthorizationPlaybackAndRecovery(t *testing.T) {
 	if status != "live" || track == nil || track.Title != "Kager og kaffe" || track.Artist != "Demoartist" {
 		t.Fatalf("live playback: %#v %s", track, status)
 	}
+	if track.DurationMs != 142000 || track.ProgressMs < 12000 || track.ProgressMs > 13000 || track.Artwork == nil || track.ArtworkURL != server.URL+"/artwork.png" {
+		t.Fatalf("playback artwork or progress was not retained: %#v", track)
+	}
+	s.mu.Lock()
+	s.track.progressAt = time.Now().Add(-2 * time.Second)
+	s.mu.Unlock()
+	if later, _ := s.snapshot(); later.ProgressMs < 14000 {
+		t.Fatalf("playback progress did not advance between polls: %d", later.ProgressMs)
+	}
 	info, err := os.Stat(path + ".spotify.json")
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("private token file: %v %v", info, err)
@@ -112,6 +133,9 @@ func TestSpotifyAuthorizationPlaybackAndRecovery(t *testing.T) {
 	s.mu.Unlock()
 	if !refreshPreserved || accessToken != "renewed-access" {
 		t.Fatal("token refresh lost the long-lived credential")
+	}
+	if artworkRequests != 1 {
+		t.Fatalf("unchanged album artwork was downloaded %d times", artworkRequests)
 	}
 	restored := newSpotifyService(path, clientID)
 	restored.accountsURL, restored.apiURL = server.URL, server.URL+"/currently-playing"

@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"image/color"
+	"image/draw"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,10 +112,40 @@ func TestAccentVisibleOnHeaderAndCards(t *testing.T) {
 	for _, tc := range []struct{ x, y int }{
 		{68, 70},
 		{bounds(l.Widgets[3]).Max.X - 47, bounds(l.Widgets[3]).Min.Y + 43},
-		{bounds(l.Widgets[4]).Max.X - 35, bounds(l.Widgets[4]).Min.Y + 33},
+		{bounds(l.Widgets[4]).Min.X + 160, bounds(l.Widgets[4]).Min.Y + 38},
 	} {
 		if got := p.img.RGBAAt(tc.x, tc.y); got != accent {
 			t.Errorf("accent at (%d, %d): got %v, want %v", tc.x, tc.y, got, accent)
 		}
+	}
+}
+
+func TestCompactMusicArtworkAndProgress(t *testing.T) {
+	p, err := newPainter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.close()
+	widget := sample(t).Widgets[4]
+	r := bounds(widget)
+	accent := parseColor(widget.Accent)
+	artColor := color.RGBA{R: 120, G: 75, B: 55, A: 255}
+	artwork := image.NewRGBA(image.Rect(0, 0, 300, 300))
+	draw.Draw(artwork, artwork.Bounds(), image.NewUniform(artColor), image.Point{}, draw.Src)
+	track := &spotifyTrack{Title: "+45", Artist: "Lamin", ProgressMs: 71000, DurationMs: 142000, Artwork: artwork}
+	p.music(r, widget, accent, track, "live")
+
+	if got := p.img.RGBAAt(r.Min.X+80, r.Min.Y+80); got != artColor {
+		t.Fatalf("album artwork was not rendered: got %v, want %v", got, artColor)
+	}
+	progressX := r.Min.X + 555
+	if got := p.img.RGBAAt(progressX+70, r.Min.Y+108); got != accent {
+		t.Fatalf("elapsed progress was not rendered: got %v, want %v", got, accent)
+	}
+	if got := p.img.RGBAAt(progressX+200, r.Min.Y+108); got == accent {
+		t.Fatal("remaining progress was incorrectly filled")
+	}
+	if got := playbackTime(142000); got != "2:22" {
+		t.Fatalf("playback time: got %q, want 2:22", got)
 	}
 }

@@ -141,7 +141,11 @@ func main() {
 		}
 		now := time.Now().In(location)
 		weatherTag := ""
+		hasCompactMusic := false
 		for _, widget := range layout.Widgets {
+			if widget.Type == "music" && widget.H == 1 {
+				hasCompactMusic = true
+			}
 			if widget.Weather != nil {
 				reading, status := weather.state(widget.Weather)
 				weatherTag += status
@@ -153,7 +157,10 @@ func main() {
 		track, spotifyStatus := spotify.snapshot()
 		spotifyTag := spotifyStatus
 		if track != nil {
-			spotifyTag += track.Title + track.Artist
+			spotifyTag += track.Title + track.Artist + track.ArtworkURL
+			if hasCompactMusic && spotifyStatus == "live" {
+				spotifyTag += fmt.Sprintf("%d%d", track.ProgressMs/1000, track.DurationMs)
+			}
 		}
 		events, calendarStatus := calendar.snapshot(now)
 		calendarTag := calendarStatus
