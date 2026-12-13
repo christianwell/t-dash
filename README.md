@@ -1,0 +1,47 @@
+# DashboardOS
+
+An early TV dashboard based on `design/image.png`: one fixed 1920 × 1080 dark screen with an unboxed clock and weather, two main cards and a compact bottom row. The Danish/Copenhagen clock is live; weather becomes live when you choose a place in the editor. Other values remain editable demo text, not live integrations. The phone editor and Linux framebuffer use the same native renderer for previews and TV output. There is no browser running on the TV.
+
+## Run it
+
+Go 1.22 or newer:
+
+```sh
+go test ./...
+go run . -config config/demo.json -output preview.png
+```
+
+Open `preview.png` to inspect the actual renderer. On a Pi with Raspberry Pi OS Lite, a 1920 × 1080 **32-bit** `/dev/fb0`, and appropriate device permissions:
+
+```sh
+go build -o dashboardos .
+./dashboardos -fb /dev/fb0 -listen 0.0.0.0:8080
+```
+
+For editor-only development without the TV, run `go run . -listen 127.0.0.1:8080` and open <http://127.0.0.1:8080> on this machine. For a phone on the same trusted LAN, use `-listen 0.0.0.0:8080` and open `http://PI-LAN-IP:8080`. Enter the long pairing code printed **once on the Pi terminal at startup**; keep it private. Editor HTTP traffic is unencrypted, so do not expose this port to the internet or an untrusted Wi-Fi network. Sessions last until the process restarts; restarting prints a new code and requires pairing again. The TV still runs without the network.
+
+Tap a box on the preview or in the list, drag it to a free position, or change its column, row, width, height, accent, heading and text. Add or remove boxes when space allows. The clock stays in the header; activity and spending are optional. Each change previews before saving; **Gem på skærmen** persists the layout to the private `config/local.json`, with a previous-good backup and stale-editor protection. The TV checks for a new layout once per second. Fortryd reloads saved state, Nulstil restores the sample as an unsaved draft, and Eksportér downloads the current draft (including text you entered; never store credentials in widget text). The sample `config/demo.json` stays unchanged.
+
+Select **Vejret**, search for a place and select one of the matches, then save. The Pi fetches current temperature and conditions from [Open-Meteo](https://open-meteo.com/) every 15 minutes after a successful fetch, retrying once a minute on failures. The provider receives the selected coordinates; no key is needed. Weather is cached privately beside the layout (`config/local.json.weather.json`) across restarts. A failed fetch leaves the last reading visible and labels it **FORÆLDET**, while a first fetch with no connection shows **OFFLINE** rather than invented numbers. **Brug eksempeldata i stedet** switches that card back to demo mode. Open-Meteo data are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); attribution appears beside live weather on the TV and as a link in the editor. The free API is for non-commercial use.
+
+Build an ARMv7 binary from a desktop with `GOOS=linux GOARCH=arm GOARM=7 go build -o dashboardos-armv7 .`. On a 64-bit Pi OS, use `GOOS=linux GOARCH=arm64` instead. **Neither build proves display compatibility.** The framebuffer mode currently requires the exact resolution, 32-bit colour channels and zero pan offset; a DRM-only setup without `/dev/fb0` needs a different display backend. Do not replace the active desktop framebuffer without checking which display it controls.
+
+## Architecture decision
+
+The appliance uses Go software drawing into one RGBA frame, with PNG output for desktop/editor inspection and a direct framebuffer blit. Its small local HTTP service is served by the same process. Only a configured weather box makes external requests, on a bounded background worker; drawing never waits on the network. The unboxed clock and sparse cards follow `image.png`; private files under `design/` are never used as runtime assets. Lato is bundled under SIL OFL 1.1; see `assets/LATO-LICENSE.txt`.
+
+Glance is a server-rendered web dashboard, Homepage is a web app, and MagicMirror² uses Electron. Each would require a resident TV browser (or Electron) on top of its server for this appliance. They remain options if measurements on the **Pi 3 Model A+** show adequate headroom, but a desktop run cannot establish that. A native LVGL/DRM renderer could be a later alternative if the framebuffer path fails on the actual display; no LVGL dependency or Pi compatibility claim is made here.
+
+The remaining milestones are physical Pi/BRAVIA display and memory testing, then further data integrations. This slice has **no published release, CEC, or hardware results**. The `system` card does not report live telemetry. The editor has been exercised in a desktop browser at a narrow viewport, not yet on a real phone.
+
+## Signed software updates
+
+The editor's **Opdater DashboardOS** section checks published, stable releases from [christianwell/t-dash](https://github.com/christianwell/t-dash/releases). There is no signed release yet. Desktop and development builds show an explanation rather than an install button. On a managed Pi, the button appears only when a *newer* release has a manifest signed by the Pi's trusted Ed25519 public key. Binary downloads are streamed to a private staging directory with a 32 MB limit, checked against the signed SHA-256 digest and architecture, and only then offered to the root-owned `dashboardos-update.path` service. It switches a symlink, restarts DashboardOS, and reverts to the old binary if the new version does not answer the local health check within 30 seconds. The layout and weather cache remain separate from binaries.
+
+The private Ed25519 signing key lives **outside this repository** at `~/.config/dashboardos/release.pem` on the maintainer's machine; make an offline backup because GitHub Actions secrets cannot be read back. Its public half is committed as `scripts/update.pub`, and GitHub Actions uses the encrypted `DASHBOARDOS_RELEASE_KEY_B64` secret. The workflow in `.github/workflows/release.yml` builds ARMv7/ARM64 executables, signs their checksums and creates a release when a `vN.N.N` tag is pushed. Protect release tags and enable GitHub immutable releases before tagging. **Never commit or share the private key.** Verify the signed manifest and binary checksum before the *initial* Pi install. Install the public PEM on the Pi using `sudo sh scripts/install-pi.sh /path/to/dashboardos-linux-armv7 scripts/update.pub v1.0.0` (use the ARM64 binary on 64-bit Pi OS). The binary must report the matching version with `-version`. Review the installer and check `/dev/fb0` and the actual display mode first. The service listens on port 8080 on the trusted LAN; do not expose it to the internet. The updater needs a physical Pi and a published signed release for its first end-to-end test. **No release or Pi installation has been performed.**
+
+The source is MIT licensed; the bundled Lato fonts retain their own [SIL OFL 1.1 license](assets/LATO-LICENSE.txt). Private mockups, personal configuration and signing keys are not part of the public source.
+
+## Verify on the real Pi
+
+Use `sh scripts/pi-check.sh PID 3600` after starting the dashboard. It records lifetime-average CPU, RSS, available memory, swap and temperature every ten seconds for one hour. Record the Pi OS/architecture, HDMI mode, actual BRAVIA overscan, reboot/forced-exit and Wi-Fi-loss behavior separately; check momentary refresh CPU with a process profiler on the Pi. The script does not change display modes, power settings or network state. No OOM kills or persistent swapping is the acceptance bar; a desktop RSS number is only a development baseline.

@@ -1,0 +1,40 @@
+name: Signed Pi release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - name: Build Pi executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir dist
+          GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w -X main.buildVersion=$GITHUB_REF_NAME" -o dist/dashboardos-linux-armv7 .
+          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.buildVersion=$GITHUB_REF_NAME" -o dist/dashboardos-linux-arm64 .
+      - name: Sign manifest
+        shell: bash
+        env:
+          RELEASE_KEY_B64: ${{ secrets.DASHBOARDOS_RELEASE_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_KEY_B64"
+          umask 077
+          printf '%s' "$RELEASE_KEY_B64" | base64 -d > "$RUNNER_TEMP/release.pem"
+          trap 'rm -f "$RUNNER_TEMP/release.pem"' EXIT
+          armv7=$(sha256sum dist/dashboardos-linux-armv7 | cut -d' ' -f1)
+          arm64=$(sha256sum dist/dashboardos-linux-arm64 | cut -d' ' -f1)
+          printf '{"version":"%s","linux-armv7":{"sha256":"%s"},"linux-arm64":{"sha256":"%s"}}\n' "$GITHUB_REF_NAME" "$armv7" "$arm64" > dist/dashboardos-manifest.json
+          openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/release.pem" -in dist/dashboardos-manifest.json -out dist/dashboardos-manifest.sig
+      - name: Publish signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/dashboardos-linux-armv7 dist/dashboardos-linux-arm64 dist/dashboardos-manifest.json dist/dashboardos-manifest.sig --verify-tag --generate-notes

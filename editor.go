@@ -1,0 +1,389 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image/png"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed web/* config/demo.json
+var editorFiles embed.FS
+
+type editor struct {
+	path      string
+	location  *time.Location
+	weather   *weatherService
+	updates   *updater
+	code      string
+	mu        sync.Mutex
+	sessions  map[string]bool
+	previewMu sync.Mutex
+	preview   *painter
+}
+
+func randomCode() (string, error) {
+	data := make([]byte, 24)
+	if _, err := rand.Read(data); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(data), nil
+}
+
+func newEditor(path string, location *time.Location, weather *weatherService, updates *updater) (*editor, error) {
+	code, err := randomCode()
+	if err != nil {
+		return nil, err
+	}
+	preview, err := newPainter()
+	if err != nil {
+		return nil, err
+	}
+	return &editor{path: path, location: location, weather: weather, updates: updates, code: code, sessions: map[string]bool{}, preview: preview}, nil
+}
+
+func (e *editor) close() { e.preview.close() }
+
+func revision(data []byte) string {
+	hash := sha256.Sum256(data)
+	return hex.EncodeToString(hash[:])
+}
+
+func atomicFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(dir, ".dashboardos-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	if err := temp.Chmod(0600); err != nil {
+		temp.Close()
+		return err
+	}
+	if _, err := temp.Write(data); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(temp.Name(), path); err != nil {
+		return err
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+func initializeConfig(path string) error {
+	_, invalid := loadLayout(path)
+	if invalid == nil {
+		return nil
+	}
+	if _, err := os.Stat(path); err == nil {
+		if _, backupErr := loadLayout(path + ".bak"); backupErr != nil {
+			return fmt.Errorf("invalid config and backup: %w", invalid)
+		}
+		data, readErr := os.ReadFile(path + ".bak")
+		if readErr != nil {
+			return readErr
+		}
+		return atomicFile(path, data)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if _, err := loadLayout(path + ".bak"); err == nil {
+		data, readErr := os.ReadFile(path + ".bak")
+		if readErr != nil {
+			return readErr
+		}
+		return atomicFile(path, data)
+	}
+	data, err := editorFiles.ReadFile("config/demo.json")
+	if err != nil {
+		return err
+	}
+	return atomicFile(path, data)
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(value)
+}
+
+func apiError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func decodeRequest(r *http.Request, value any) error {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		return errors.New("forventede JSON")
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, 65537))
+	if err != nil {
+		return err
+	}
+	if len(data) > 65536 {
+		return errors.New("for stor anmodning")
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil {
+		return err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return errors.New("ekstra JSON")
+	}
+	return nil
+}
+
+func (e *editor) authenticated(r *http.Request) bool {
+	cookie, err := r.Cookie("dashboard_session")
+	if err != nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.sessions[cookie.Value]
+}
+
+func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+	if r.URL.Path == "/api/health" && r.Method == http.MethodGet {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			writeJSON(w, 200, map[string]string{"version": buildVersion})
+			return
+		}
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host && origin != "https://"+r.Host {
+			apiError(w, http.StatusForbidden, "forkert oprindelse")
+			return
+		}
+	}
+	if r.URL.Path == "/" || r.URL.Path == "/app.js" || r.URL.Path == "/style.css" {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		path, contentType := "web/index.html", "text/html; charset=utf-8"
+		if r.URL.Path == "/app.js" {
+			path, contentType = "web/app.js", "text/javascript; charset=utf-8"
+		}
+		if r.URL.Path == "/style.css" {
+			path, contentType = "web/style.css", "text/css; charset=utf-8"
+		}
+		data, _ := editorFiles.ReadFile(path)
+		w.Header().Set("Content-Type", contentType)
+		w.Write(data)
+		return
+	}
+	if r.URL.Path == "/api/pair" && r.Method == http.MethodPost {
+		var input struct {
+			Code string `json:"code"`
+		}
+		if err := decodeRequest(r, &input); err != nil {
+			apiError(w, 400, err.Error())
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(input.Code), []byte(e.code)) != 1 {
+			apiError(w, http.StatusUnauthorized, "forkert parringskode")
+			return
+		}
+		session, err := randomCode()
+		if err != nil {
+			apiError(w, 500, "kunne ikke oprette session")
+			return
+		}
+		e.mu.Lock()
+		e.sessions[session] = true
+		e.mu.Unlock()
+		http.SetCookie(w, &http.Cookie{Name: "dashboard_session", Value: session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil})
+		writeJSON(w, 200, map[string]bool{"paired": true})
+		return
+	}
+	if !e.authenticated(r) {
+		apiError(w, http.StatusUnauthorized, "parring kræves")
+		return
+	}
+	switch r.URL.Path {
+	case "/api/updates":
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, 200, e.updates.status(r.Context(), runtime.GOARCH))
+		case http.MethodPost:
+			if !e.updates.managed || len(e.updates.key) == 0 {
+				apiError(w, http.StatusForbidden, "opdateringer kræver en installeret og signeret Pi-udgave")
+				return
+			}
+			tag, err := e.updates.stage(r.Context(), runtime.GOARCH)
+			if err != nil {
+				apiError(w, 400, "udgivelsen kunne ikke verificeres eller hentes")
+				return
+			}
+			writeJSON(w, 200, map[string]string{"version": tag, "status": "staged"})
+			if flush, ok := w.(http.Flusher); ok {
+				flush.Flush()
+			}
+			time.AfterFunc(time.Second, func() {
+				if err := e.updates.activate(tag); err != nil {
+					log.Printf("could not activate staged update: %v", err)
+				}
+			})
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	case "/api/weather/locations":
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		locations, err := e.weather.search(r.Context(), r.URL.Query().Get("query"))
+		if err != nil {
+			apiError(w, 400, "kunne ikke finde steder. Prøv igen om lidt.")
+			return
+		}
+		writeJSON(w, 200, locations)
+	case "/api/weather":
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		layout, err := loadLayout(e.path)
+		if err != nil {
+			apiError(w, 500, "kunne ikke læse layout")
+			return
+		}
+		for _, widget := range layout.Widgets {
+			if widget.Weather != nil {
+				reading, status := e.weather.state(widget.Weather)
+				writeJSON(w, 200, map[string]any{"status": status, "reading": reading})
+				return
+			}
+		}
+		writeJSON(w, 200, map[string]any{"status": "demo"})
+	case "/api/layout":
+		switch r.Method {
+		case http.MethodGet:
+			e.mu.Lock()
+			data, err := os.ReadFile(e.path)
+			e.mu.Unlock()
+			if err != nil {
+				apiError(w, 500, "kunne ikke læse layout")
+				return
+			}
+			layout, err := decodeLayout(data)
+			if err != nil {
+				apiError(w, 500, "layoutfilen er ugyldig")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"layout": layout, "revision": revision(data)})
+		case http.MethodPut:
+			var input struct {
+				Layout   Layout `json:"layout"`
+				Revision string `json:"revision"`
+			}
+			if err := decodeRequest(r, &input); err != nil {
+				apiError(w, 400, err.Error())
+				return
+			}
+			if err := input.Layout.validate(); err != nil {
+				apiError(w, 400, err.Error())
+				return
+			}
+			e.mu.Lock()
+			current, err := os.ReadFile(e.path)
+			if err == nil && input.Revision != revision(current) {
+				e.mu.Unlock()
+				apiError(w, http.StatusConflict, "layout er ændret et andet sted. Genindlæs før du gemmer.")
+				return
+			}
+			if err == nil {
+				next, marshalErr := json.MarshalIndent(input.Layout, "", "  ")
+				if marshalErr != nil {
+					err = marshalErr
+				} else {
+					next = append(next, '\n')
+					err = atomicFile(e.path+".bak", current)
+					if err == nil {
+						err = atomicFile(e.path, next)
+					}
+				}
+				if err == nil {
+					current = next
+				}
+			}
+			e.mu.Unlock()
+			if err != nil {
+				apiError(w, 500, "kunne ikke gemme layout")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"layout": input.Layout, "revision": revision(current)})
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	case "/api/default":
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		data, _ := editorFiles.ReadFile("config/demo.json")
+		layout, _ := decodeLayout(data)
+		writeJSON(w, 200, layout)
+	case "/api/preview":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		var layout Layout
+		if err := decodeRequest(r, &layout); err != nil {
+			apiError(w, 400, err.Error())
+			return
+		}
+		if err := layout.validate(); err != nil {
+			apiError(w, 400, err.Error())
+			return
+		}
+		e.previewMu.Lock()
+		defer e.previewMu.Unlock()
+		e.preview.renderWithWeather(layout, time.Now().In(e.location), e.weather)
+		w.Header().Set("Content-Type", "image/png")
+		if err := png.Encode(w, e.preview.img); err != nil {
+			return
+		}
+	default:
+		http.NotFound(w, r)
+	}
+}

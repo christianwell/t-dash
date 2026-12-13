@@ -1,0 +1,21 @@
+[Unit]
+Description=DashboardOS TV display and paired editor
+After=network.target
+
+[Service]
+Type=simple
+User=dashboardos
+Group=dashboardos
+SupplementaryGroups=video
+StateDirectory=dashboardos
+UMask=0077
+ExecStart=/opt/dashboardos/current -fb /dev/fb0 -listen 0.0.0.0:8080 -config /var/lib/dashboardos/layout.json -update-key /etc/dashboardos/update.pub -managed-update
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/dashboardos
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply signed DashboardOS update and roll back if unhealthy
+
+[Service]
+Type=oneshot
+ExecStart=/opt/dashboardos/current -apply-update -config /var/lib/dashboardos/layout.json -install-dir /opt/dashboardos -update-key /etc/dashboardos/update.pub
+TimeoutStartSec=70
+ProtectSystem=strict
+ReadWritePaths=/opt/dashboardos /var/lib/dashboardos/.update
+NoNewPrivileges=yes

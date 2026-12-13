@@ -1,0 +1,10 @@
+design/
+*.pem
+*.png
+!assets/*.png
+.amp/in/
+dashboardos
+config/local.json
+config/local.json.bak
+config/*.weather.json
+config/.update/
