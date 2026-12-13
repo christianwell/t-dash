@@ -171,7 +171,7 @@ $('spotify-disconnect').addEventListener('click', async () => {
   try { await request('/api/spotify', 'DELETE'); await refreshSpotifyStatus() }
   catch (error) { notice(error.message, true) }
 })
-setInterval(refreshSpotifyStatus, 20000)
+setInterval(refreshSpotifyStatus, 5000)
 
 async function refreshCalendarStatus() {
   if (chosen()?.type !== 'agenda') return

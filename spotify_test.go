@@ -168,6 +168,80 @@ func TestSpotifyAuthorizationPlaybackAndRecovery(t *testing.T) {
 	}
 }
 
+func TestSpotifyRateLimitBackoff(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests == 1 {
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"is_playing":false}`)
+	}))
+	defer server.Close()
+
+	s := newSpotifyService(filepath.Join(t.TempDir(), "layout.json"), "dashboard-client")
+	s.apiURL = server.URL
+	s.token = spotifyToken{Access: "access", Refresh: "refresh", Expires: time.Now().Add(time.Hour)}
+	s.refresh(context.Background())
+	if requests != 1 {
+		t.Fatalf("initial rate-limit request count: %d", requests)
+	}
+	if _, status := s.snapshot(); status != "offline" {
+		t.Fatalf("rate-limited playback status: %s", status)
+	}
+	if remaining := time.Until(s.retryAfter); remaining < 45*time.Second {
+		t.Fatalf("Retry-After header was not respected: %s", remaining)
+	}
+	s.refresh(context.Background())
+	if requests != 1 {
+		t.Fatal("Spotify was polled again during the Retry-After window")
+	}
+
+	s.networkMu.Lock()
+	s.retryAfter = time.Now().Add(-time.Second)
+	s.networkMu.Unlock()
+	s.refresh(context.Background())
+	if requests != 2 {
+		t.Fatalf("playback did not resume after Retry-After: %d requests", requests)
+	}
+	if _, status := s.snapshot(); status != "idle" {
+		t.Fatalf("playback status after retry: %s", status)
+	}
+}
+
+func TestSpotifyArtworkRetryBackoff(t *testing.T) {
+	artworkRequests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/artwork.png" {
+			artworkRequests++
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"is_playing":true,"item":{"name":"Track","album":{"images":[{"url":%q,"width":300,"height":300}]}}}`, "http://"+r.Host+"/artwork.png")
+	}))
+	defer server.Close()
+
+	s := newSpotifyService(filepath.Join(t.TempDir(), "layout.json"), "dashboard-client")
+	s.apiURL = server.URL
+	s.token = spotifyToken{Access: "access", Refresh: "refresh", Expires: time.Now().Add(time.Hour)}
+	s.refresh(context.Background())
+	s.refresh(context.Background())
+	if artworkRequests != 1 {
+		t.Fatalf("failed artwork was retried without backoff: %d requests", artworkRequests)
+	}
+	s.networkMu.Lock()
+	s.artworkRetryAfter = time.Now().Add(-time.Second)
+	s.networkMu.Unlock()
+	s.refresh(context.Background())
+	if artworkRequests != 2 {
+		t.Fatalf("artwork did not retry after backoff: %d requests", artworkRequests)
+	}
+}
+
 func TestSpotifyClientIDChangeClearsAuthorization(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "layout.json")
 	s := newSpotifyService(path, "")

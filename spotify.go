@@ -15,9 +15,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+)
+
+const (
+	spotifyPollInterval       = 5 * time.Second
+	spotifyErrorRetryInterval = 30 * time.Second
 )
 
 type spotifyToken struct {
@@ -54,7 +60,9 @@ type spotifyService struct {
 	track                     *spotifyTrack
 	artworkURL                string
 	artwork                   image.Image
+	artworkRetryAfter         time.Time
 	status                    string
+	retryAfter                time.Time
 	state, verifier, redirect string
 	stateExpires              time.Time
 }
@@ -117,6 +125,8 @@ func (s *spotifyService) setClientID(clientID string) error {
 	s.mu.Lock()
 	s.clientID, s.token, s.track, s.status = clientID, spotifyToken{}, nil, "disconnected"
 	s.artworkURL, s.artwork = "", nil
+	s.artworkRetryAfter = time.Time{}
+	s.retryAfter = time.Time{}
 	s.state, s.verifier, s.redirect = "", "", ""
 	s.mu.Unlock()
 	return nil
@@ -225,6 +235,7 @@ func (s *spotifyService) exchange(ctx context.Context, form url.Values, oldRefre
 	if err := atomicFile(s.path, append(data, '\n')); err != nil {
 		return err
 	}
+	s.retryAfter = time.Time{}
 	s.mu.Lock()
 	s.token, s.status, s.track = token, "loading", nil
 	s.mu.Unlock()
@@ -241,6 +252,8 @@ func (s *spotifyService) disconnect() error {
 	}
 	s.token, s.track, s.status = spotifyToken{}, nil, "disconnected"
 	s.artworkURL, s.artwork = "", nil
+	s.artworkRetryAfter = time.Time{}
+	s.retryAfter = time.Time{}
 	s.state, s.verifier, s.redirect = "", "", ""
 	return nil
 }
@@ -278,7 +291,7 @@ func (s *spotifyService) fetchArtwork(ctx context.Context, artworkURL string) im
 }
 
 func (s *spotifyService) run(ctx context.Context, configPath string) {
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(spotifyPollInterval)
 	defer ticker.Stop()
 	for {
 		if layout, err := loadLayout(configPath); err == nil {
@@ -300,6 +313,9 @@ func (s *spotifyService) run(ctx context.Context, configPath string) {
 func (s *spotifyService) refresh(ctx context.Context) {
 	s.networkMu.Lock()
 	defer s.networkMu.Unlock()
+	if time.Now().Before(s.retryAfter) {
+		return
+	}
 	s.mu.Lock()
 	token := s.token
 	s.mu.Unlock()
@@ -316,6 +332,7 @@ func (s *spotifyService) refresh(ctx context.Context) {
 				s.status = "offline"
 			}
 			s.mu.Unlock()
+			s.retryAfter = time.Now().Add(spotifyErrorRetryInterval)
 			return
 		}
 		s.mu.Lock()
@@ -332,16 +349,25 @@ func (s *spotifyService) refresh(ctx context.Context) {
 		s.mu.Lock()
 		s.status = "offline"
 		s.mu.Unlock()
+		s.retryAfter = time.Now().Add(spotifyErrorRetryInterval)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNoContent {
+		s.retryAfter = time.Time{}
 		s.mu.Lock()
 		s.track, s.status = nil, "idle"
 		s.mu.Unlock()
 		return
 	}
 	if resp.StatusCode != 200 {
+		retryDelay := spotifyErrorRetryInterval
+		if resp.StatusCode == http.StatusTooManyRequests {
+			if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && seconds > 0 {
+				retryDelay = time.Duration(seconds) * time.Second
+			}
+		}
+		s.retryAfter = time.Now().Add(retryDelay)
 		s.mu.Lock()
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			s.status = "reauthorize"
@@ -376,9 +402,11 @@ func (s *spotifyService) refresh(ctx context.Context) {
 		s.mu.Lock()
 		s.status = "offline"
 		s.mu.Unlock()
+		s.retryAfter = time.Now().Add(spotifyErrorRetryInterval)
 		return
 	}
 	if !result.Playing || result.Item.Name == "" {
+		s.retryAfter = time.Time{}
 		s.mu.Lock()
 		s.track, s.status = nil, "idle"
 		s.mu.Unlock()
@@ -406,13 +434,15 @@ func (s *spotifyService) refresh(ctx context.Context) {
 		}
 	}
 	progressAt := time.Now()
-	if artworkURL != s.artworkURL {
+	if artworkURL != s.artworkURL || (artworkURL != "" && s.artwork == nil && !time.Now().Before(s.artworkRetryAfter)) {
 		s.artwork = s.fetchArtwork(ctx, artworkURL)
 		s.artworkURL = artworkURL
-		if s.artwork == nil {
-			s.artworkURL = ""
+		s.artworkRetryAfter = time.Time{}
+		if s.artwork == nil && artworkURL != "" {
+			s.artworkRetryAfter = time.Now().Add(spotifyErrorRetryInterval)
 		}
 	}
+	s.retryAfter = time.Time{}
 	s.mu.Lock()
 	s.track, s.status = &spotifyTrack{
 		Title: result.Item.Name, Artist: artist,
