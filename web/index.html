@@ -49,6 +49,16 @@
         <div id="details" class="details">
           <div class="details-heading"><div><span class="eyebrow">VALGT BOKS</span><h3 id="selected-name">Vælg en boks</h3></div><span id="selected-type" class="pill"></span></div>
           <label for="title">Overskrift <span class="optional">valgfri</span></label><input id="title" maxlength="48" placeholder="Standardoverskrift">
+          <div id="calendar-settings" class="weather-settings" hidden>
+            <label for="calendar-url">Privat Google iCal-adresse</label>
+            <input id="calendar-url" type="password" maxlength="2048" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://calendar.google.com/calendar/ical/…">
+            <p id="calendar-status" class="weather-status" role="status"></p>
+            <div class="actions">
+              <button id="calendar-connect" class="subtle" type="button">Forbind kalender</button>
+              <button id="calendar-disconnect" class="subtle" type="button" hidden>Afbryd kalender</button>
+            </div>
+            <p class="weather-credit">Find adressen i Google Kalender under Indstillinger → din kalender → Integrér kalender. Den gives kun læseadgang og gemmes privat på Pi’en.</p>
+          </div>
           <div id="weather-settings" class="weather-settings" hidden>
             <label for="weather-query">Vejrsted</label>
             <div class="location-search"><input id="weather-query" maxlength="80" placeholder="Søg efter en by"><button id="weather-search" type="button">Find sted</button></div>
@@ -56,6 +66,12 @@
             <p id="weather-status" class="weather-status"></p>
             <button id="weather-demo" class="subtle" type="button" hidden>Brug eksempeldata i stedet</button>
             <p class="weather-credit">Vejrdata fra <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a> (CC BY 4.0). Kun det valgte sted sendes til tjenesten.</p>
+          </div>
+          <div id="spotify-settings" class="weather-settings" hidden>
+            <p id="spotify-status" class="weather-status" role="status"></p>
+            <button id="spotify-connect" class="subtle" type="button" hidden>Forbind Spotify ↗</button>
+            <button id="spotify-disconnect" class="subtle" type="button" hidden>Afbryd Spotify</button>
+            <p class="weather-credit">Forbind fra en computer via 127.0.0.1. Musik hentes direkte af Pi’en; adgang gemmes privat, ikke i layoutet.</p>
           </div>
           <div id="lines" class="lines"></div>
           <div class="fields"><div><label for="position-x">Kolonne</label><select id="position-x"></select></div><div><label for="position-y">Række</label><select id="position-y"></select></div><div><label for="position-w">Bredde</label><select id="position-w"></select></div><div><label for="position-h">Højde</label><select id="position-h"></select></div></div>

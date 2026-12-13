@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,8 @@ type editor struct {
 	path      string
 	location  *time.Location
 	weather   *weatherService
+	spotify   *spotifyService
+	calendar  *calendarService
 	updates   *updater
 	code      string
 	mu        sync.Mutex
@@ -45,7 +48,7 @@ func randomCode() (string, error) {
 	return hex.EncodeToString(data), nil
 }
 
-func newEditor(path string, location *time.Location, weather *weatherService, updates *updater) (*editor, error) {
+func newEditor(path string, location *time.Location, weather *weatherService, spotify *spotifyService, calendar *calendarService, updates *updater) (*editor, error) {
 	code, err := randomCode()
 	if err != nil {
 		return nil, err
@@ -54,7 +57,7 @@ func newEditor(path string, location *time.Location, weather *weatherService, up
 	if err != nil {
 		return nil, err
 	}
-	return &editor{path: path, location: location, weather: weather, updates: updates, code: code, sessions: map[string]bool{}, preview: preview}, nil
+	return &editor{path: path, location: location, weather: weather, spotify: spotify, calendar: calendar, updates: updates, code: code, sessions: map[string]bool{}, preview: preview}, nil
 }
 
 func (e *editor) close() { e.preview.close() }
@@ -174,6 +177,16 @@ func (e *editor) authenticated(r *http.Request) bool {
 	return e.sessions[cookie.Value]
 }
 
+func spotifyRedirect(r *http.Request) (string, bool) {
+	host, portText, err := net.SplitHostPort(r.Host)
+	remote, _, remoteErr := net.SplitHostPort(r.RemoteAddr)
+	port, portErr := strconv.Atoi(portText)
+	if r.TLS != nil || err != nil || remoteErr != nil || portErr != nil || port < 1 || port > 65535 || !net.ParseIP(host).IsLoopback() || !net.ParseIP(remote).IsLoopback() {
+		return "", false
+	}
+	return "http://" + r.Host + "/api/spotify/callback", true
+}
+
 func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -185,6 +198,18 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.NotFound(w, r)
+		return
+	}
+	if r.URL.Path == "/api/spotify/callback" && r.Method == http.MethodGet && e.spotify != nil {
+		if _, local := spotifyRedirect(r); !local {
+			http.NotFound(w, r)
+			return
+		}
+		if err := e.spotify.finish(r.Context(), r.URL.Query().Get("state"), r.URL.Query().Get("code")); err != nil {
+			http.Error(w, "Spotify kunne ikke forbindes. Prøv igen i editoren.", http.StatusBadRequest)
+			return
+		}
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -239,6 +264,68 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api/calendar":
+		if e.calendar == nil {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			events, status := e.calendar.snapshot(time.Now().In(e.location))
+			writeJSON(w, 200, map[string]any{"status": status, "events": events})
+		case http.MethodPut:
+			var input struct {
+				URL string `json:"url"`
+			}
+			if err := decodeRequest(r, &input); err != nil {
+				apiError(w, 400, err.Error())
+				return
+			}
+			if err := e.calendar.connect(r.Context(), input.URL); err != nil {
+				apiError(w, 400, "kalenderen kunne ikke hentes. Kontrollér den private Google iCal-adresse.")
+				return
+			}
+			writeJSON(w, 200, map[string]string{"status": "live"})
+		case http.MethodDelete:
+			if err := e.calendar.disconnect(); err != nil {
+				apiError(w, 500, "kunne ikke afbryde kalenderen")
+				return
+			}
+			writeJSON(w, 200, map[string]bool{"disconnected": true})
+		default:
+			http.Error(w, "method not allowed", 405)
+		}
+	case "/api/spotify":
+		if e.spotify == nil {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			track, status := e.spotify.snapshot()
+			_, local := spotifyRedirect(r)
+			writeJSON(w, 200, map[string]any{"configured": e.spotify.clientID != "", "status": status, "track": track, "local": local})
+		case http.MethodPost:
+			redirect, local := spotifyRedirect(r)
+			if !local || e.spotify.clientID == "" {
+				apiError(w, 403, "Spotify kræver editoren på 127.0.0.1 og et klient-ID")
+				return
+			}
+			link, err := e.spotify.start(redirect)
+			if err != nil {
+				apiError(w, 500, "kunne ikke starte Spotify")
+				return
+			}
+			writeJSON(w, 200, map[string]string{"url": link})
+		case http.MethodDelete:
+			if err := e.spotify.disconnect(); err != nil {
+				apiError(w, 500, "kunne ikke afbryde Spotify")
+				return
+			}
+			writeJSON(w, 200, map[string]bool{"disconnected": true})
+		default:
+			http.Error(w, "method not allowed", 405)
+		}
 	case "/api/updates":
 		switch r.Method {
 		case http.MethodGet:
@@ -378,7 +465,7 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		e.previewMu.Lock()
 		defer e.previewMu.Unlock()
-		e.preview.renderWithWeather(layout, time.Now().In(e.location), e.weather)
+		e.preview.renderWithServices(layout, time.Now().In(e.location), e.weather, e.spotify, e.calendar)
 		w.Header().Set("Content-Type", "image/png")
 		if err := png.Encode(w, e.preview.img); err != nil {
 			return

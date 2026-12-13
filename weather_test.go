@@ -94,7 +94,7 @@ func TestWeatherLayoutValidationAndAPI(t *testing.T) {
 	}
 	service := newWeatherService(path)
 	location, _ := time.LoadLocation("Europe/Copenhagen")
-	e, err := newEditor(path, location, service, newUpdater(path, ""))
+	e, err := newEditor(path, location, service, newSpotifyService(path, ""), newCalendarService(path), newUpdater(path, ""))
 	if err != nil {
 		t.Fatal(err)
 	}

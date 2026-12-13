@@ -1,6 +1,6 @@
 # DashboardOS
 
-An early TV dashboard based on `design/image.png`: one fixed 1920 × 1080 dark screen with an unboxed clock and weather, two main cards and a compact bottom row. The Danish/Copenhagen clock is live; weather becomes live when you choose a place in the editor. Other values remain editable demo text, not live integrations. The phone editor and Linux framebuffer use the same native renderer for previews and TV output. There is no browser running on the TV.
+An early TV dashboard based on `design/image.png`: one fixed 1920 × 1080 dark screen with an unboxed clock and weather, two main cards and a compact bottom row. The Danish/Copenhagen clock is live; weather, Spotify playback and Google Calendar events become live when configured in the editor. Other values remain editable demo text, not live integrations. The phone editor and Linux framebuffer use the same native renderer for previews and TV output. There is no browser running on the TV.
 
 ## Run it
 
@@ -24,11 +24,46 @@ Tap a box on the preview or in the list, drag it to a free position, or change i
 
 Select **Vejret**, search for a place and select one of the matches, then save. The Pi fetches current temperature and conditions from [Open-Meteo](https://open-meteo.com/) every 15 minutes after a successful fetch, retrying once a minute on failures. The provider receives the selected coordinates; no key is needed. Weather is cached privately beside the layout (`config/local.json.weather.json`) across restarts. A failed fetch leaves the last reading visible and labels it **FORÆLDET**, while a first fetch with no connection shows **OFFLINE** rather than invented numbers. **Brug eksempeldata i stedet** switches that card back to demo mode. Open-Meteo data are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); attribution appears beside live weather on the TV and as a link in the editor. The free API is for non-commercial use.
 
+## Spotify playback
+
+The **Musik** box shows the track currently playing on your Spotify account. It uses Spotify's HTTPS API directly from DashboardOS; there is no browser on the TV and the integration cannot control playback. The app owner needs Spotify Premium for a Personal/development-mode app. Start by creating an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), and add this exact redirect URI:
+
+```text
+http://127.0.0.1:8080/api/spotify/callback
+```
+
+For a local development run, start DashboardOS with the app's public client ID (no client secret is used):
+
+```sh
+go run . -listen 127.0.0.1:8080 -spotify-client-id 'DIT_CLIENT_ID'
+```
+
+On a managed Pi, set the ID without editing the installed service file: run `sudo systemctl edit dashboardos.service`, add the following with your ID, then run `sudo systemctl restart dashboardos.service`:
+
+```ini
+[Service]
+Environment=DASHBOARDOS_SPOTIFY_CLIENT_ID=DIT_CLIENT_ID
+```
+
+Spotify only permits an HTTP redirect on a loopback address. If DashboardOS runs on your computer, open `http://127.0.0.1:8080`, select **Musik**, and choose **Forbind Spotify**. If it runs on the Pi, create a tunnel from your computer with `ssh -N -L 18080:127.0.0.1:8080 PI-BRUGER@PI-LAN-IP`, leave it running, and open `http://127.0.0.1:18080`. Spotify's PKCE flow accepts that different loopback port when the registered path matches. Pair, select **Musik**, and connect. Normal layout editing still works from a phone; only Spotify authorization requires this local-browser step.
+
+The Pi refreshes playback every 30 seconds while a music box exists. DashboardOS requests only `user-read-currently-playing`, stores its access and refresh tokens privately beside the layout (`layout.json.spotify.json`, mode 0600), and never puts them in the exported layout. Playback changes do not require saving the layout. Empty playback, network failures and revoked access appear as idle, **OFFLINE** or a request to reconnect rather than demo content. **Afbryd Spotify** removes the saved tokens and returns the box to explicitly labelled demo text. The client ID can also be supplied through `DASHBOARDOS_SPOTIFY_CLIENT_ID` on development runs.
+
+## Google Calendar agenda
+
+Use [calendar.google.com](https://calendar.google.com/) to create and edit events, then select **Aftaler** in DashboardOS to show the next two on the TV. This is a read-only integration; the TV does not create or change events.
+
+In Google Calendar on a computer, open **Settings → Settings for my calendars → your calendar → Integrate calendar**, then copy **Secret address in iCal format**. Paste it into **Privat Google iCal-adresse** and choose **Forbind kalender**. The address is a credential: do not publish it, put it in widget text, or include it in a shared screenshot. You do not need to make the calendar public. See [Google's secret-address instructions](https://support.google.com/calendar/answer/37648?hl=en).
+
+A supervised child account can use Google Calendar only if that service and sharing option are available to the account. Google does not guarantee that every managed account exposes a secret iCal address. If the field is missing, a parent or administrator must allow it, or a parent can provide a separate shared calendar with its own private iCal address. This has not been verified against your child account.
+
+DashboardOS accepts only an HTTPS `calendar.google.com/calendar/ical/…/basic.ics` address and rejects redirects. It fetches the feed every five minutes while an agenda box exists, supports all-day events, Danish time zones, daily/weekly/monthly/yearly recurrence, exclusions, moved occurrences and cancellations, and converts event times to Europe/Copenhagen. The secret address and cached events live in `layout.json.calendar.json` with mode 0600, separate from the exported layout. A failed refresh keeps cached events and marks them **FORÆLDET**; with no cached events it shows **OFFLINE**. **Afbryd kalender** deletes the private address and cached events. Recurrence expansion uses the MIT-licensed `rrule-go` package; its notice is in `licenses/rrule-go.txt`.
+
 Build an ARMv7 binary from a desktop with `GOOS=linux GOARCH=arm GOARM=7 go build -o dashboardos-armv7 .`. On a 64-bit Pi OS, use `GOOS=linux GOARCH=arm64` instead. **Neither build proves display compatibility.** The framebuffer mode requires the exact resolution, RGB565 or 32-bit RGB colour channels and zero pan offset; a DRM-only setup without `/dev/fb0` needs a different display backend. Do not replace the active desktop framebuffer without checking which display it controls. On a Pi that boots to a text console, add `vt.global_cursor_default=0 consoleblank=0` to the single line in `/boot/firmware/cmdline.txt` and reboot so the console cursor does not draw over the dashboard or blank the TV.
 
 ## Architecture decision
 
-The appliance uses Go software drawing into one RGBA frame, with PNG output for desktop/editor inspection and a direct framebuffer blit. Its small local HTTP service is served by the same process. Only a configured weather box makes external requests, on a bounded background worker; drawing never waits on the network. The unboxed clock and sparse cards follow `image.png`; private files under `design/` are never used as runtime assets. Lato is bundled under SIL OFL 1.1; see `assets/LATO-LICENSE.txt`.
+The appliance uses Go software drawing into one RGBA frame, with PNG output for desktop/editor inspection and a direct framebuffer blit. Its small local HTTP service is served by the same process. Only configured weather, Spotify and calendar boxes make external requests, on bounded background workers; drawing never waits on the network. The unboxed clock and sparse cards follow `image.png`; private files under `design/` are never used as runtime assets. Lato is bundled under SIL OFL 1.1; see `assets/LATO-LICENSE.txt`.
 
 Glance is a server-rendered web dashboard, Homepage is a web app, and MagicMirror² uses Electron. Each would require a resident TV browser (or Electron) on top of its server for this appliance. They remain options if measurements on the **Pi 3 Model A+** show adequate headroom, but a desktop run cannot establish that. A native LVGL/DRM renderer could be a later alternative if the framebuffer path fails on the actual display; no LVGL dependency or Pi compatibility claim is made here.
 
@@ -36,7 +71,7 @@ The remaining milestones include long-running Pi/BRAVIA display and memory testi
 
 ## Signed software updates
 
-The editor's **Opdater DashboardOS** section checks published, stable releases from [christianwell/t-dash](https://github.com/christianwell/t-dash/releases). There is no signed release yet. Desktop and development builds show an explanation rather than an install button. On a managed Pi, the button appears only when a *newer* release has a manifest signed by the Pi's trusted Ed25519 public key. Binary downloads are streamed to a private staging directory with a 32 MB limit, checked against the signed SHA-256 digest and architecture, and only then offered to the root-owned `dashboardos-update.path` service. It switches a symlink, restarts DashboardOS, and reverts to the old binary if the new version does not answer the local health check within 30 seconds. The layout and weather cache remain separate from binaries.
+The editor's **Opdater DashboardOS** section checks published, stable releases from [christianwell/t-dash](https://github.com/christianwell/t-dash/releases). There is no signed release yet. Desktop and development builds show an explanation rather than an install button. On a managed Pi, the button appears only when a *newer* release has a manifest signed by the Pi's trusted Ed25519 public key. Binary downloads are streamed to a private staging directory with a 32 MB limit, checked against the signed SHA-256 digest and architecture, and only then offered to the root-owned `dashboardos-update.path` service. It switches a symlink, restarts DashboardOS, and reverts to the old binary if the new version does not answer the local health check within 30 seconds. The layout, weather cache, private Spotify tokens and calendar cache remain separate from binaries.
 
 The private Ed25519 signing key lives **outside this repository** at `~/.config/dashboardos/release.pem` on the maintainer's machine; make an offline backup because GitHub Actions secrets cannot be read back. Its public half is committed as `scripts/update.pub`, and GitHub Actions uses the encrypted `DASHBOARDOS_RELEASE_KEY_B64` secret. The workflow in `.github/workflows/release.yml` builds ARMv7/ARM64 executables, signs their checksums and creates a release when a `vN.N.N` tag is pushed. Protect release tags and enable GitHub immutable releases before tagging. **Never commit or share the private key.** Verify the signed manifest and binary checksum before the *initial* Pi install. Install the public PEM on the Pi using `sudo sh scripts/install-pi.sh /path/to/dashboardos-linux-armv7 scripts/update.pub v0.1.1` (use the ARM64 binary on 64-bit Pi OS). The binary must report the matching version with `-version`. Review the installer and check `/dev/fb0` and the actual display mode first. The service listens on port 8080 on the trusted LAN; do not expose it to the internet. A locally signed v0.1.1 build has been installed on an ARMv7 Pi for hardware testing; it is **not** a GitHub release. The first published update must be newer than v0.1.1, and its download/install/rollback flow has not yet been exercised end to end.
 

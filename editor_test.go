@@ -18,7 +18,7 @@ func TestPairedEditorPersistenceAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	location, _ := time.LoadLocation("Europe/Copenhagen")
-	e, err := newEditor(path, location, newWeatherService(path), newUpdater(path, ""))
+	e, err := newEditor(path, location, newWeatherService(path), newSpotifyService(path, ""), newCalendarService(path), newUpdater(path, ""))
 	if err != nil {
 		t.Fatal(err)
 	}

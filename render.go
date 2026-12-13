@@ -117,12 +117,12 @@ func bounds(w Widget) image.Rectangle {
 }
 
 func (p *painter) render(layout Layout, now time.Time) {
-	p.renderWithWeather(layout, now, nil)
+	p.renderWithServices(layout, now, nil, nil, nil)
 }
 
-func (p *painter) renderWithWeather(layout Layout, now time.Time, service *weatherService) {
+func (p *painter) renderWithServices(layout Layout, now time.Time, service *weatherService, spotify *spotifyService, calendar *calendarService) {
 	p.rect(p.img.Bounds(), background)
-	p.text(64, 1050, 23, false, "DashboardOS · Eksempeldata · Ingen konti tilsluttet", muted, 1300)
+	p.text(64, 1050, 23, false, "DashboardOS · Live data mærkes LIVE · Demodata kan redigeres", muted, 1300)
 	for _, w := range layout.Widgets {
 		r := bounds(w)
 		accent := parseColor(w.Accent)
@@ -138,11 +138,149 @@ func (p *painter) renderWithWeather(layout Layout, now time.Time, service *weath
 				status = "loading"
 			}
 			p.weather(r, accent, w, reading, status)
+		case "agenda":
+			p.rounded(r, 20, card)
+			if calendar == nil {
+				p.widget(r, w, accent)
+			} else {
+				events, status := calendar.snapshot(now)
+				p.agenda(r, w, accent, events, status, now)
+			}
+		case "music":
+			p.rounded(r, 20, card)
+			if spotify == nil {
+				p.widget(r, w, accent)
+			} else {
+				track, status := spotify.snapshot()
+				p.music(r, w, accent, track, status)
+			}
 		default:
 			p.rounded(r, 20, card)
 			p.widget(r, w, accent)
 		}
 	}
+}
+
+func (p *painter) music(r image.Rectangle, w Widget, accent color.RGBA, track *spotifyTrack, status string) {
+	x, y := r.Min.X+38, r.Min.Y
+	if r.Dy() <= 200 {
+		x, y = r.Min.X+30, r.Min.Y+27
+	}
+	label, title, artist := "● DEMO", widgetLine(w, 0, "Stille aftener"), widgetLine(w, 1, "Demoartist · eksempel, ikke live")
+	switch status {
+	case "live":
+		label = "● SPOTIFY · LIVE"
+		if track != nil {
+			title, artist = track.Title, track.Artist
+		}
+	case "idle":
+		label, title, artist = "● SPOTIFY", "Intet spiller lige nu", "Start musik på en af dine enheder"
+	case "loading":
+		label, title, artist = "● SPOTIFY", "Henter musik …", ""
+	case "offline":
+		label, title, artist = "● SPOTIFY · OFFLINE", "Musik ikke tilgængelig", "Prøver igen om lidt"
+	case "reauthorize":
+		label, title, artist = "● SPOTIFY · OFFLINE", "Forbind Spotify igen", "Åbn editoren på din computer"
+	}
+	if r.Dy() <= 200 {
+		p.rounded(image.Rect(x, y, x+118, y+118), 13, color.RGBA{53, 77, 66, 255})
+		p.text(x+145, y+30, 20, false, label, accent, r.Dx()-200)
+		p.text(x+145, y+72, 38, false, title, white, r.Dx()-200)
+		p.text(x+145, y+110, 26, false, artist, muted, r.Dx()-200)
+		return
+	}
+	p.text(x, y+53, 23, false, label, accent, r.Dx()-76)
+	p.text(x, y+152, 44, false, title, white, r.Dx()-76)
+	p.text(x, y+214, 29, false, artist, muted, r.Dx()-76)
+}
+
+func (p *painter) agenda(r image.Rectangle, w Widget, accent color.RGBA, events []CalendarEvent, status string, now time.Time) {
+	if status == "disconnected" {
+		p.widget(r, w, accent)
+		p.text(r.Max.X-140, r.Min.Y+48, 20, false, "DEMO", accent, 75)
+		return
+	}
+	label := "● KALENDER · LIVE"
+	if status == "stale" {
+		label = "● KALENDER · FORÆLDET"
+	} else if status == "offline" {
+		label = "● KALENDER · OFFLINE"
+	} else if status == "loading" {
+		label = "● KALENDER · HENTER"
+	}
+	if r.Dy() <= 200 {
+		x, y := r.Min.X+30, r.Min.Y+27
+		p.text(x, y+27, 20, false, label, accent, r.Dx()-60)
+		if len(events) == 0 {
+			p.text(x, y+78, 34, false, emptyAgendaText(status), white, r.Dx()-60)
+			return
+		}
+		p.text(x, y+78, 34, false, eventTitle(events[0]), white, r.Dx()-60)
+		p.text(x, y+116, 26, false, calendarEventDetail(events[0]), muted, r.Dx()-60)
+		return
+	}
+	x, y, limit := r.Min.X+38, r.Min.Y, r.Dx()-76
+	title := w.Title
+	if title == "" {
+		title = "KOMMENDE"
+	}
+	p.text(x, y+53, 23, false, strings.ToUpper(title), muted, limit-250)
+	p.text(r.Max.X-285, y+51, 20, false, label, accent, 247)
+	if len(events) == 0 {
+		p.text(x+185, y+140, 38, false, emptyAgendaText(status), white, limit-190)
+		return
+	}
+	for index, event := range events {
+		offset := index * 120
+		eventAccent := accent
+		if index == 1 {
+			eventAccent = color.RGBA{107, 136, 222, 255}
+		}
+		p.rounded(image.Rect(x, y+105+offset, x+7, y+173+offset), 3, eventAccent)
+		p.text(x+25, y+145+offset, 26, false, calendarDate(event.Start, now), muted, 130)
+		p.text(x+185, y+140+offset, 38, false, eventTitle(event), white, limit-190)
+		p.text(x+185, y+176+offset, 23, false, calendarEventDetail(event), muted, limit-190)
+	}
+}
+
+func emptyAgendaText(status string) string {
+	if status == "loading" {
+		return "Henter aftaler …"
+	}
+	if status == "offline" {
+		return "Kalenderen er offline"
+	}
+	return "Ingen kommende aftaler"
+}
+
+func eventTitle(event CalendarEvent) string {
+	if event.Title == "" {
+		return "Uden titel"
+	}
+	return event.Title
+}
+
+func calendarDate(start, now time.Time) string {
+	if start.Year() == now.Year() && start.YearDay() == now.YearDay() {
+		return "I DAG"
+	}
+	tomorrow := now.AddDate(0, 0, 1)
+	if start.Year() == tomorrow.Year() && start.YearDay() == tomorrow.YearDay() {
+		return "I MORGEN"
+	}
+	months := [...]string{"", "JAN", "FEB", "MAR", "APR", "MAJ", "JUN", "JUL", "AUG", "SEP", "OKT", "NOV", "DEC"}
+	return fmt.Sprintf("%d %s", start.Day(), months[start.Month()])
+}
+
+func calendarEventDetail(event CalendarEvent) string {
+	if event.AllDay {
+		return "Hele dagen"
+	}
+	detail := event.Start.Format("15:04") + "–" + event.End.Format("15:04")
+	if event.Location != "" {
+		detail += " · " + event.Location
+	}
+	return detail
 }
 
 func widgetLine(w Widget, index int, fallback string) string {

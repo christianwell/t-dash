@@ -2,6 +2,9 @@ module dashboardos
 
 go 1.22
 
-require golang.org/x/image v0.23.0
+require (
+	github.com/teambition/rrule-go v1.8.2
+	golang.org/x/image v0.23.0
+)
 
 require golang.org/x/text v0.21.0 // indirect

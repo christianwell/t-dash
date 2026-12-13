@@ -7,4 +7,6 @@ dashboardos
 config/local.json
 config/local.json.bak
 config/*.weather.json
+config/*.spotify.json
+config/*.calendar.json
 config/.update/

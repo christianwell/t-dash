@@ -9,6 +9,7 @@ const defaults = {
 }
 const rowTop = [48, 432, 820], rowEnd = [405, 795, 994]
 let layout, saved, revision, selected, previewUrl, previewTimer, previewSequence = 0, messageTimer, weatherStatusToken
+let spotifyConnected = false, spotifyStatusToken, calendarConnected = false, calendarStatusToken
 
 async function request(path, method = 'GET', body) {
   const res = await fetch(path, { method, credentials: 'same-origin', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -128,6 +129,74 @@ function renderList() {
 
 function select(id) { selected = id; renderList(); renderHotspots(); showDetails(); refreshWeatherStatus() }
 
+async function refreshSpotifyStatus() {
+  if (chosen()?.type !== 'music') return
+  try {
+    const res = await request('/api/spotify')
+    const data = await res.json()
+    if (chosen()?.type !== 'music') return
+    const labels = { live: 'Spotify spiller nu', idle: 'Spotify er forbundet · intet spiller', loading: 'Henter musik fra Spotify …', offline: 'Spotify er offline · prøver igen', reauthorize: 'Spotify skal forbindes igen', disconnected: 'Musikboksen viser eksempeldata' }
+    $('spotify-status').textContent = !data.configured ? 'Tilføj et Spotify-klient-ID på Pi’en for at forbinde.' : labels[data.status]
+    $('spotify-connect').hidden = !data.configured || !data.local || !['disconnected', 'reauthorize'].includes(data.status)
+    $('spotify-disconnect').hidden = data.status === 'disconnected'
+    spotifyConnected = data.status !== 'disconnected'
+    $('lines').hidden = spotifyConnected
+    const token = data.status + (data.track?.title || '') + (data.track?.artist || '')
+    if (spotifyStatusToken !== token) { spotifyStatusToken = token; schedulePreview() }
+  } catch { $('spotify-status').textContent = 'Spotify-status kunne ikke hentes.' }
+}
+
+$('spotify-connect').addEventListener('click', async () => {
+  try {
+    const res = await request('/api/spotify', 'POST')
+    window.location.assign((await res.json()).url)
+  } catch (error) { notice(error.message, true) }
+})
+$('spotify-disconnect').addEventListener('click', async () => {
+  if (!confirm('Afbryd Spotify fra denne skærm?')) return
+  try { await request('/api/spotify', 'DELETE'); await refreshSpotifyStatus() }
+  catch (error) { notice(error.message, true) }
+})
+setInterval(refreshSpotifyStatus, 20000)
+
+async function refreshCalendarStatus() {
+  if (chosen()?.type !== 'agenda') return
+  try {
+    const res = await request('/api/calendar')
+    const data = await res.json()
+    if (chosen()?.type !== 'agenda') return
+    const labels = { live: 'Google Kalender · live', stale: 'Gemte aftaler · kalenderen kunne ikke opdateres', offline: 'Kalenderen er offline · ingen gemte aftaler', loading: 'Henter kalender …', disconnected: 'Aftaleboksen viser eksempeldata' }
+    $('calendar-status').textContent = labels[data.status]
+    $('calendar-connect').textContent = data.status === 'disconnected' ? 'Forbind kalender' : 'Skift kalender'
+    $('calendar-disconnect').hidden = data.status === 'disconnected'
+    calendarConnected = data.status !== 'disconnected'
+    $('lines').hidden = calendarConnected
+    const token = data.status + JSON.stringify(data.events || [])
+    if (calendarStatusToken !== token) { calendarStatusToken = token; schedulePreview() }
+  } catch { $('calendar-status').textContent = 'Kalenderstatus kunne ikke hentes.' }
+}
+
+$('calendar-connect').addEventListener('click', async () => {
+  const url = $('calendar-url').value.trim()
+  if (!url) { notice('Indsæt først den private iCal-adresse.', true); return }
+  $('calendar-connect').disabled = true
+  $('calendar-status').textContent = 'Henter og kontrollerer kalender …'
+  try {
+    await request('/api/calendar', 'PUT', { url })
+    $('calendar-url').value = ''
+    await refreshCalendarStatus()
+    notice('Kalenderen er forbundet. Aftalerne vises nu på skærmen.')
+  } catch (error) { $('calendar-status').textContent = error.message }
+  finally { $('calendar-connect').disabled = false }
+})
+$('calendar-url').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); $('calendar-connect').click() } })
+$('calendar-disconnect').addEventListener('click', async () => {
+  if (!confirm('Afbryd kalenderen og slet dens private adresse og gemte aftaler?')) return
+  try { await request('/api/calendar', 'DELETE'); await refreshCalendarStatus() }
+  catch (error) { notice(error.message, true) }
+})
+setInterval(refreshCalendarStatus, 20000)
+
 function options(id, from, to, current, label) {
   const el = $(id)
   el.replaceChildren()
@@ -153,12 +222,16 @@ function showDetails() {
   $('accent').value = w.accent
   const lines = $('lines')
   lines.replaceChildren()
+  $('calendar-settings').hidden = w.type !== 'agenda'
   $('weather-settings').hidden = w.type !== 'weather'
+  $('spotify-settings').hidden = w.type !== 'music'
+  if (w.type === 'agenda') refreshCalendarStatus()
+  if (w.type === 'music') refreshSpotifyStatus()
   $('weather-demo').hidden = !w.weather
   $('weather-query').value = w.weather?.name || ''
   $('weather-results').replaceChildren()
   $('weather-status').textContent = w.weather ? 'Vejrdata opdateres efter du gemmer stedet.' : 'Eksempeldata vises, indtil du vælger og gemmer et sted.'
-  lines.hidden = w.type === 'weather' && !!w.weather
+  lines.hidden = w.type === 'agenda' && calendarConnected || w.type === 'weather' && !!w.weather || w.type === 'music' && spotifyConnected
   defaults[w.type].forEach((fallback, index) => {
     const label = document.createElement('label'), input = document.createElement('input')
     input.id = `line-${index}`

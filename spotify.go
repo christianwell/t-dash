@@ -1,0 +1,280 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+type spotifyToken struct {
+	Access  string    `json:"access"`
+	Refresh string    `json:"refresh"`
+	Expires time.Time `json:"expires"`
+}
+
+type spotifyTrack struct {
+	Title  string `json:"title"`
+	Artist string `json:"artist"`
+}
+
+type spotifyAPIError int
+
+func (e spotifyAPIError) Error() string {
+	return fmt.Sprintf("Spotify token request returned %d", int(e))
+}
+
+type spotifyService struct {
+	client                    *http.Client
+	clientID, path            string
+	accountsURL, apiURL       string
+	networkMu                 sync.Mutex
+	mu                        sync.Mutex
+	token                     spotifyToken
+	track                     *spotifyTrack
+	status                    string
+	state, verifier, redirect string
+	stateExpires              time.Time
+}
+
+func newSpotifyService(path, clientID string) *spotifyService {
+	s := &spotifyService{client: &http.Client{Timeout: 8 * time.Second}, clientID: strings.TrimSpace(clientID), path: path + ".spotify.json", accountsURL: "https://accounts.spotify.com", apiURL: "https://api.spotify.com/v1/me/player/currently-playing", status: "disconnected"}
+	if s.clientID == "" {
+		return s
+	}
+	if data, err := os.ReadFile(s.path); err == nil {
+		var token spotifyToken
+		if json.Unmarshal(data, &token) == nil && token.Refresh != "" {
+			s.token = token
+			s.status = "loading"
+		}
+	}
+	return s
+}
+
+func (s *spotifyService) snapshot() (*spotifyTrack, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.track == nil {
+		return nil, s.status
+	}
+	copy := *s.track
+	return &copy, s.status
+}
+
+func (s *spotifyService) start(redirect string) (string, error) {
+	state, err := randomCode()
+	if err != nil {
+		return "", err
+	}
+	verifier, err := randomCode()
+	if err != nil {
+		return "", err
+	}
+	challenge := sha256.Sum256([]byte(verifier))
+	s.mu.Lock()
+	s.state, s.verifier, s.redirect, s.stateExpires = state, verifier, redirect, time.Now().Add(5*time.Minute)
+	s.mu.Unlock()
+	u, _ := url.Parse(s.accountsURL + "/authorize")
+	q := u.Query()
+	q.Set("client_id", s.clientID)
+	q.Set("response_type", "code")
+	q.Set("redirect_uri", redirect)
+	q.Set("scope", "user-read-currently-playing")
+	q.Set("state", state)
+	q.Set("code_challenge_method", "S256")
+	q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(challenge[:]))
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func (s *spotifyService) finish(ctx context.Context, state, code string) error {
+	s.mu.Lock()
+	if state == "" || state != s.state || time.Now().After(s.stateExpires) {
+		s.mu.Unlock()
+		return errors.New("expired or invalid Spotify authorization")
+	}
+	verifier, redirect := s.verifier, s.redirect
+	s.state, s.verifier, s.redirect = "", "", ""
+	s.mu.Unlock()
+	if code == "" {
+		return errors.New("Spotify access was not granted")
+	}
+	s.networkMu.Lock()
+	defer s.networkMu.Unlock()
+	return s.exchange(ctx, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirect}, "code_verifier": {verifier}}, "")
+}
+
+// exchange serializes token writes with refreshes and disconnects. The caller
+// must hold networkMu so a completed request cannot resurrect a disconnected account.
+func (s *spotifyService) exchange(ctx context.Context, form url.Values, oldRefresh string) error {
+	form.Set("client_id", s.clientID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.accountsURL+"/api/token", strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return spotifyAPIError(resp.StatusCode)
+	}
+	var result struct {
+		Access  string `json:"access_token"`
+		Refresh string `json:"refresh_token"`
+		Expires int    `json:"expires_in"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&result); err != nil {
+		return err
+	}
+	if result.Access == "" || result.Expires < 1 {
+		return errors.New("invalid Spotify token")
+	}
+	if result.Refresh == "" {
+		result.Refresh = oldRefresh
+	}
+	if result.Refresh == "" {
+		return errors.New("missing Spotify refresh token")
+	}
+	token := spotifyToken{result.Access, result.Refresh, time.Now().Add(time.Duration(result.Expires) * time.Second)}
+	data, _ := json.Marshal(token)
+	if err := atomicFile(s.path, append(data, '\n')); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.token, s.status, s.track = token, "loading", nil
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *spotifyService) disconnect() error {
+	s.networkMu.Lock()
+	defer s.networkMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := os.Remove(s.path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	s.token, s.track, s.status = spotifyToken{}, nil, "disconnected"
+	s.state, s.verifier, s.redirect = "", "", ""
+	return nil
+}
+
+func (s *spotifyService) run(ctx context.Context, configPath string) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		if layout, err := loadLayout(configPath); err == nil {
+			for _, w := range layout.Widgets {
+				if w.Type == "music" {
+					s.refresh(ctx)
+					break
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *spotifyService) refresh(ctx context.Context) {
+	s.networkMu.Lock()
+	defer s.networkMu.Unlock()
+	s.mu.Lock()
+	token := s.token
+	s.mu.Unlock()
+	if token.Refresh == "" || s.clientID == "" {
+		return
+	}
+	if time.Now().After(token.Expires.Add(-time.Minute)) {
+		if err := s.exchange(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {token.Refresh}}, token.Refresh); err != nil {
+			var apiErr spotifyAPIError
+			s.mu.Lock()
+			if errors.As(err, &apiErr) && (apiErr == 400 || apiErr == 401 || apiErr == 403) {
+				s.status = "reauthorize"
+			} else {
+				s.status = "offline"
+			}
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Lock()
+		token = s.token
+		s.mu.Unlock()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.apiURL, nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+token.Access)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		s.mu.Lock()
+		s.status = "offline"
+		s.mu.Unlock()
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNoContent {
+		s.mu.Lock()
+		s.track, s.status = nil, "idle"
+		s.mu.Unlock()
+		return
+	}
+	if resp.StatusCode != 200 {
+		s.mu.Lock()
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			s.status = "reauthorize"
+		} else {
+			s.status = "offline"
+		}
+		s.mu.Unlock()
+		return
+	}
+	var result struct {
+		Playing bool `json:"is_playing"`
+		Item    struct {
+			Name    string `json:"name"`
+			Artists []struct {
+				Name string `json:"name"`
+			} `json:"artists"`
+			Show struct {
+				Name string `json:"name"`
+			} `json:"show"`
+		} `json:"item"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&result); err != nil {
+		s.mu.Lock()
+		s.status = "offline"
+		s.mu.Unlock()
+		return
+	}
+	if !result.Playing || result.Item.Name == "" {
+		s.mu.Lock()
+		s.track, s.status = nil, "idle"
+		s.mu.Unlock()
+		return
+	}
+	artist := result.Item.Show.Name
+	if len(result.Item.Artists) > 0 {
+		artist = result.Item.Artists[0].Name
+	}
+	s.mu.Lock()
+	s.track, s.status = &spotifyTrack{Title: result.Item.Name, Artist: artist}, "live"
+	s.mu.Unlock()
+}

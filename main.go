@@ -21,6 +21,7 @@ func main() {
 	output := flag.String("output", "preview.png", "PNG preview path")
 	device := flag.String("fb", "", "Linux framebuffer device; keep running and refresh the clock")
 	listen := flag.String("listen", "", "serve paired phone editor on this address, e.g. 0.0.0.0:8080")
+	spotifyClientID := flag.String("spotify-client-id", os.Getenv("DASHBOARDOS_SPOTIFY_CLIENT_ID"), "Spotify developer app client ID for read-only now playing")
 	updateKey := flag.String("update-key", "", "trusted Ed25519 release public key PEM (required for signed updates)")
 	managedUpdate := flag.Bool("managed-update", false, "allow paired editor to stage verified updates (requires dashboardos-update.path)")
 	applyUpdate := flag.Bool("apply-update", false, "apply a staged update from the root-owned update service")
@@ -56,15 +57,19 @@ func main() {
 		}
 	}
 	weather := newWeatherService(*config)
+	spotify := newSpotifyService(*config, *spotifyClientID)
+	calendar := newCalendarService(*config)
 	updates := newUpdater(*config, *updateKey)
 	updates.managed = *managedUpdate
 	if *listen != "" || *device != "" {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		go weather.run(ctx, *config)
+		go spotify.run(ctx, *config)
+		go calendar.run(ctx, *config)
 	}
 	if *listen != "" {
-		e, err := newEditor(*config, location, weather, updates)
+		e, err := newEditor(*config, location, weather, spotify, calendar, updates)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -96,7 +101,7 @@ func main() {
 	}
 	defer p.close()
 	if *device == "" {
-		p.renderWithWeather(layout, time.Now().In(location), weather)
+		p.renderWithServices(layout, time.Now().In(location), weather, spotify, calendar)
 		file, err := os.Create(*output)
 		if err != nil {
 			log.Fatal(err)
@@ -121,6 +126,8 @@ func main() {
 	var lastMinute string
 	var lastConfig time.Time
 	var lastWeather string
+	var lastSpotify string
+	var lastCalendar string
 	for {
 		info, err := os.Stat(*config)
 		if err == nil && !info.ModTime().Equal(lastConfig) {
@@ -143,11 +150,23 @@ func main() {
 				}
 			}
 		}
-		if minute := now.Format("2006-01-02 15:04 -0700"); minute != lastMinute || weatherTag != lastWeather {
-			p.renderWithWeather(layout, now, weather)
+		track, spotifyStatus := spotify.snapshot()
+		spotifyTag := spotifyStatus
+		if track != nil {
+			spotifyTag += track.Title + track.Artist
+		}
+		events, calendarStatus := calendar.snapshot(now)
+		calendarTag := calendarStatus
+		for _, event := range events {
+			calendarTag += event.ID + event.Title + event.Start.String()
+		}
+		if minute := now.Format("2006-01-02 15:04 -0700"); minute != lastMinute || weatherTag != lastWeather || spotifyTag != lastSpotify || calendarTag != lastCalendar {
+			p.renderWithServices(layout, now, weather, spotify, calendar)
 			fb.blit(p.img)
 			lastMinute = minute
 			lastWeather = weatherTag
+			lastSpotify = spotifyTag
+			lastCalendar = calendarTag
 		}
 		select {
 		case <-stop:
