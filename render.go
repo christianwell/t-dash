@@ -273,12 +273,15 @@ func calendarDate(start, now time.Time) string {
 }
 
 func calendarEventDetail(event CalendarEvent) string {
-	if event.AllDay {
-		return "Hele dagen"
-	}
 	detail := event.Start.Format("15:04") + "–" + event.End.Format("15:04")
+	if event.AllDay {
+		detail = "Hele dagen"
+	}
 	if event.Location != "" {
 		detail += " · " + event.Location
+	}
+	if event.Source != "" {
+		detail += " · " + event.Source
 	}
 	return detail
 }

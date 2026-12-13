@@ -179,9 +179,10 @@ async function refreshCalendarStatus() {
     const res = await request('/api/calendar')
     const data = await res.json()
     if (chosen()?.type !== 'agenda') return
-    const labels = { live: 'Google Kalender · live', stale: 'Gemte aftaler · kalenderen kunne ikke opdateres', offline: 'Kalenderen er offline · ingen gemte aftaler', loading: 'Henter kalender …', disconnected: 'Aftaleboksen viser eksempeldata' }
+    const source = data.feedCount > 1 ? `${data.feedCount} kalendere` : 'Kalender'
+    const labels = { live: `${source} · live`, stale: 'Gemte aftaler · mindst én kalender kunne ikke opdateres', offline: 'Kalenderen er offline · ingen gemte aftaler', loading: 'Henter kalender …', disconnected: 'Aftaleboksen viser eksempeldata' }
     $('calendar-status').textContent = labels[data.status]
-    $('calendar-connect').textContent = data.status === 'disconnected' ? 'Forbind kalender' : 'Skift kalender'
+    $('calendar-connect').textContent = data.status === 'disconnected' ? 'Forbind kalender' : 'Tilføj kalender'
     $('calendar-disconnect').hidden = data.status === 'disconnected'
     calendarConnected = data.status !== 'disconnected'
     $('lines').hidden = calendarConnected
@@ -196,7 +197,7 @@ $('calendar-connect').addEventListener('click', async () => {
   $('calendar-connect').disabled = true
   $('calendar-status').textContent = 'Henter og kontrollerer kalender …'
   try {
-    await request('/api/calendar', 'PUT', { url })
+    await request('/api/calendar', calendarConnected ? 'POST' : 'PUT', { url })
     $('calendar-url').value = ''
     await refreshCalendarStatus()
     notice('Kalenderen er forbundet. Aftalerne vises nu på skærmen.')
@@ -205,7 +206,7 @@ $('calendar-connect').addEventListener('click', async () => {
 })
 $('calendar-url').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); $('calendar-connect').click() } })
 $('calendar-disconnect').addEventListener('click', async () => {
-  if (!confirm('Afbryd kalenderen og slet dens private adresse og gemte aftaler?')) return
+  if (!confirm('Afbryd alle kalendere og slet deres private adresser og gemte aftaler?')) return
   try { await request('/api/calendar', 'DELETE'); await refreshCalendarStatus() }
   catch (error) { notice(error.message, true) }
 })

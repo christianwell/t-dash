@@ -137,7 +137,7 @@ func TestCalendarFetchRecurrenceCacheAndOutage(t *testing.T) {
 		t.Fatalf("calendar cache did not survive restart: %v %s requests=%d", cached, status, requests)
 	}
 	s.mu.Lock()
-	s.lastAttempt = time.Now().Add(-6 * time.Minute)
+	s.lastAttempts[feedURL] = time.Now().Add(-6 * time.Minute)
 	s.mu.Unlock()
 	fail = true
 	s.refresh(context.Background())
@@ -152,17 +152,56 @@ func TestCalendarFetchRecurrenceCacheAndOutage(t *testing.T) {
 	}
 }
 
+func TestCalendarMergesFeedsAndMigratesCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "layout.json")
+	now := time.Now().UTC().Truncate(time.Second)
+	const googleURL = "https://calendar.google.com/calendar/ical/christian/private/basic.ics"
+	legacy := calendarFeed{URL: googleURL, UpdatedAt: now, Events: []CalendarEvent{{ID: "personal", Title: "Personlig", Start: now.Add(3 * time.Hour), End: now.Add(4 * time.Hour)}}}
+	data, _ := json.Marshal(legacy)
+	if err := atomicFile(path+".calendar.json", data); err != nil {
+		t.Fatal(err)
+	}
+	s := newCalendarService(path)
+	if s.feedCount() != 1 {
+		t.Fatal("existing single-calendar cache was not migrated")
+	}
+	first := CalendarEvent{ID: "school", Title: "Skole", Start: now.Add(time.Hour), End: now.Add(2 * time.Hour)}
+	second := CalendarEvent{ID: "sport", Title: "Idræt", Start: now.Add(2 * time.Hour), End: now.Add(3 * time.Hour)}
+	if err := s.store("https://www.aula.dk/calendar/week.ics", now, []CalendarEvent{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store("https://www.aula.dk/calendar/year.ics", now, []CalendarEvent{first}); err != nil {
+		t.Fatal(err)
+	}
+	if s.feedCount() != 3 {
+		t.Fatalf("feeds were replaced instead of merged: %d", s.feedCount())
+	}
+	events, status := s.snapshot(now)
+	if status != "live" || len(events) != 2 || events[0].Title != "Skole" || events[1].Title != "Idræt" || events[0].Source != "AULA" || events[1].Source != "AULA" {
+		t.Fatalf("merged events are wrong or duplicated: %#v %s", events, status)
+	}
+	if restored := newCalendarService(path); restored.feedCount() != 3 {
+		t.Fatal("merged feeds did not survive restart")
+	}
+}
+
 func TestCalendarURLValidationAndRedirectRejection(t *testing.T) {
 	invalid := []string{
 		"http://calendar.google.com/calendar/ical/a/b/basic.ics",
 		"https://example.com/calendar/ical/a/b/basic.ics",
 		"https://calendar.google.com.evil.example/calendar/ical/a/b/basic.ics",
+		"https://www.aula.dk.evil.example/calendar/week.ics",
 		"https://calendar.google.com/calendar/ical/a/b/basic.ics@evil.example",
 		"https://user@calendar.google.com/calendar/ical/a/b/basic.ics",
 	}
 	for _, raw := range invalid {
 		if err := validateCalendarURL(raw); err == nil {
 			t.Errorf("unsafe calendar URL accepted: %s", raw)
+		}
+	}
+	for _, raw := range []string{"https://www.aula.dk/calendar/week.ics", "https://school.aula.dk/calendar/year.ics"} {
+		if err := validateCalendarURL(raw); err != nil {
+			t.Errorf("valid AULA URL rejected: %s: %v", raw, err)
 		}
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -246,7 +285,10 @@ func TestCalendarEditorAPI(t *testing.T) {
 	if connected.Code != 200 {
 		t.Fatalf("calendar connection: %d %s", connected.Code, connected.Body.String())
 	}
-	if got := call("GET", "/api/calendar", nil, cookie); got.Code != 200 || !strings.Contains(got.Body.String(), `"status":"live"`) {
+	if got := call("POST", "/api/calendar", map[string]string{"url": "https://calendar.google.com/calendar/ical/christian/other/basic.ics"}, cookie).Code; got != 200 {
+		t.Fatalf("second calendar connection: %d", got)
+	}
+	if got := call("GET", "/api/calendar", nil, cookie); got.Code != 200 || !strings.Contains(got.Body.String(), `"status":"live"`) || !strings.Contains(got.Body.String(), `"feedCount":2`) {
 		t.Fatalf("calendar status: %d %s", got.Code, got.Body.String())
 	}
 	if got := call("DELETE", "/api/calendar", nil, cookie).Code; got != 200 {

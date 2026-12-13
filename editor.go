@@ -272,8 +272,8 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
 			events, status := e.calendar.snapshot(time.Now().In(e.location))
-			writeJSON(w, 200, map[string]any{"status": status, "events": events})
-		case http.MethodPut:
+			writeJSON(w, 200, map[string]any{"status": status, "events": events, "feedCount": e.calendar.feedCount()})
+		case http.MethodPut, http.MethodPost:
 			var input struct {
 				URL string `json:"url"`
 			}
@@ -282,7 +282,7 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if err := e.calendar.connect(r.Context(), input.URL); err != nil {
-				apiError(w, 400, "kalenderen kunne ikke hentes. Kontrollér den private Google iCal-adresse.")
+				apiError(w, 400, "kalenderen kunne ikke hentes. Kontrollér den private iCal-adresse.")
 				return
 			}
 			writeJSON(w, 200, map[string]string{"status": "live"})
