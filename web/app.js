@@ -1,9 +1,9 @@
 const $ = (id) => document.getElementById(id)
-const names = { clock: 'Ur og dato', weather: 'Vejret', agenda: 'Aftaler', tasks: 'Opgaver', music: 'Musik', activity: 'Aktivitet', spending: 'AI-forbrug', system: 'System' }
-const symbols = { clock: '◷', weather: '☀', agenda: '▦', tasks: '✓', music: '♫', activity: '⌁', spending: '◈', system: '◉' }
+const names = { clock: 'Ur og dato', weather: 'Vejret', agenda: 'Aftaler', tasks: 'Opgaver', note: 'Noter', music: 'Musik', activity: 'Aktivitet', spending: 'AI-forbrug', system: 'System' }
+const symbols = { clock: '◷', weather: '☀', agenda: '▦', tasks: '✓', note: '≡', music: '♫', activity: '⌁', spending: '◈', system: '◉' }
 const defaults = {
   clock: ['Automatisk hilsen'], weather: ['6°', 'Eksempelby · skyet'],
-  agenda: ['Dialogmøde', 'Fælles aktivitet', '15 DEC', '28 JAN'], tasks: ['Skriv oplæg til mødet', 'Gennemgå noter', 'Send opfølgning'],
+  agenda: ['Dialogmøde', 'Fælles aktivitet', '15 DEC', '28 JAN'], tasks: ['Skriv oplæg til mødet', 'Gennemgå noter', 'Send opfølgning'], note: ['Skriv en note', 'Den kan også vises med MCP'],
   music: ['Stille aftener', 'Demoartist · eksempel, ikke live'], activity: ['Ingen aktivitet', 'Ingen konto tilsluttet'],
   spending: ['Ingen data', 'Ingen konto tilsluttet'], system: ['Pi-test afventer', 'Ingen live-status']
 }
@@ -240,14 +240,17 @@ function showDetails() {
   $('calendar-settings').hidden = w.type !== 'agenda'
   $('weather-settings').hidden = w.type !== 'weather'
   $('spotify-settings').hidden = w.type !== 'music'
+  $('system-settings').hidden = w.type !== 'system'
   if (w.type === 'agenda') refreshCalendarStatus()
   if (w.type === 'music') refreshSpotifyStatus()
   $('weather-demo').hidden = !w.weather
   $('weather-query').value = w.weather?.name || ''
   $('weather-results').replaceChildren()
   $('weather-status').textContent = w.weather ? 'Vejrdata opdateres efter du gemmer stedet.' : 'Eksempeldata vises, indtil du vælger og gemmer et sted.'
-  lines.hidden = w.type === 'agenda' && calendarConnected || w.type === 'weather' && !!w.weather || w.type === 'music' && spotifyConnected
-  defaults[w.type].forEach((fallback, index) => {
+  lines.hidden = w.type === 'system' || w.type === 'agenda' && calendarConnected || w.type === 'weather' && !!w.weather || w.type === 'music' && spotifyConnected
+  const lineCount = ['note', 'tasks'].includes(w.type) ? 5 : defaults[w.type].length
+  for (let index = 0; index < lineCount; index++) {
+    const fallback = defaults[w.type][index] || ''
     const label = document.createElement('label'), input = document.createElement('input')
     input.id = `line-${index}`
     input.maxLength = 80
@@ -261,7 +264,7 @@ function showDetails() {
       active.lines[index] = input.value
     }, true))
     lines.append(label, input)
-  })
+  }
   options('position-x', 0, 11, w.x, (n) => n + 1)
   options('position-y', w.type === 'clock' || w.type === 'weather' ? 0 : 1, w.type === 'clock' || w.type === 'weather' ? 0 : 2, w.y, (n) => n + 1)
   options('position-w', w.type === 'clock' ? 6 : 4, 12, w.w, (n) => `${n} kolonner`)

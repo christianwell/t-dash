@@ -15,6 +15,8 @@ Use `README.md` for setup and operating procedures. Preserve these repository-sp
 - `main.go` owns runtime modes and the framebuffer loop. `render.go` paints the same frame for PNG previews, editor previews, and TV output.
 - `layout.go` owns the versioned JSON contract: IDs, types, 12-column × 3-row bounds, overlap, colours, text limits, and one required clock. Keep `web/` and `editor.go` consistent with it.
 - `editor.go` requires pairing, protects writes from cross-origin use, previews drafts, and saves atomically with revision checks and a previous-good copy. Keep credentials out of widget text and exports.
+- `system.go` reads real memory, load, temperature, and uptime without shell commands. Keep unavailable metrics honest and refresh them off the rendering path.
+- `mcp.go` and `mcp_tools.go` expose only the loopback MCP endpoint and validated dashboard actions. Preserve Host/Origin checks and revision-checked writes; never expose credentials, integration URLs, arbitrary shell access, or a public listener.
 - `weather.go` fetches Open-Meteo only after configuration and caches readings privately; label stale or unavailable readings instead of replacing them with samples.
 - `spotify.go` is read-only and uses OAuth PKCE with loopback redirects, never a client secret or LAN redirect. Serialize refreshes with disconnects and clear tokens when the client ID changes. Poll playback and download artwork in bounded background work, cache artwork by URL, and interpolate progress locally.
 - `calendar.go` and `ical.go` merge private Google Calendar and AULA feeds. Allow only the exact HTTPS Google host or AULA and its subdomains, reject redirects, bound recurrence, deduplicate AULA events, and mark cached events stale after failures.

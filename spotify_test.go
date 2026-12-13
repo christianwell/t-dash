@@ -277,7 +277,7 @@ func TestSpotifyEditorAuthorizationIsPairedAndLoopbackOnly(t *testing.T) {
 	}
 	location, _ := time.LoadLocation("Europe/Copenhagen")
 	spotify := newSpotifyService(path, "")
-	e, err := newEditor(path, location, newWeatherService(path), spotify, newCalendarService(path), newUpdater(path, ""))
+	e, err := newEditor(path, location, newWeatherService(path), spotify, newCalendarService(path), newSystemService(), newUpdater(path, ""))
 	if err != nil {
 		t.Fatal(err)
 	}

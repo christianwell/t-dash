@@ -59,6 +59,7 @@ func main() {
 	weather := newWeatherService(*config)
 	spotify := newSpotifyService(*config, *spotifyClientID)
 	calendar := newCalendarService(*config)
+	system := newSystemService()
 	updates := newUpdater(*config, *updateKey)
 	updates.managed = *managedUpdate
 	if *listen != "" || *device != "" {
@@ -67,9 +68,10 @@ func main() {
 		go weather.run(ctx, *config)
 		go spotify.run(ctx, *config)
 		go calendar.run(ctx, *config)
+		go system.run(ctx)
 	}
 	if *listen != "" {
-		e, err := newEditor(*config, location, weather, spotify, calendar, updates)
+		e, err := newEditor(*config, location, weather, spotify, calendar, system, updates)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -101,7 +103,7 @@ func main() {
 	}
 	defer p.close()
 	if *device == "" {
-		p.renderWithServices(layout, time.Now().In(location), weather, spotify, calendar)
+		p.renderWithServices(layout, time.Now().In(location), weather, spotify, calendar, system)
 		file, err := os.Create(*output)
 		if err != nil {
 			log.Fatal(err)
@@ -168,7 +170,7 @@ func main() {
 			calendarTag += event.ID + event.Title + event.Start.String()
 		}
 		if minute := now.Format("2006-01-02 15:04 -0700"); minute != lastMinute || weatherTag != lastWeather || spotifyTag != lastSpotify || calendarTag != lastCalendar {
-			p.renderWithServices(layout, now, weather, spotify, calendar)
+			p.renderWithServices(layout, now, weather, spotify, calendar, system)
 			fb.blit(p.img)
 			lastMinute = minute
 			lastWeather = weatherTag

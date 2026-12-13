@@ -32,6 +32,7 @@ type editor struct {
 	weather   *weatherService
 	spotify   *spotifyService
 	calendar  *calendarService
+	system    *systemService
 	updates   *updater
 	code      string
 	mu        sync.Mutex
@@ -48,7 +49,7 @@ func randomCode() (string, error) {
 	return hex.EncodeToString(data), nil
 }
 
-func newEditor(path string, location *time.Location, weather *weatherService, spotify *spotifyService, calendar *calendarService, updates *updater) (*editor, error) {
+func newEditor(path string, location *time.Location, weather *weatherService, spotify *spotifyService, calendar *calendarService, system *systemService, updates *updater) (*editor, error) {
 	code, err := randomCode()
 	if err != nil {
 		return nil, err
@@ -57,7 +58,7 @@ func newEditor(path string, location *time.Location, weather *weatherService, sp
 	if err != nil {
 		return nil, err
 	}
-	return &editor{path: path, location: location, weather: weather, spotify: spotify, calendar: calendar, updates: updates, code: code, sessions: map[string]bool{}, preview: preview}, nil
+	return &editor{path: path, location: location, weather: weather, spotify: spotify, calendar: calendar, system: system, updates: updates, code: code, sessions: map[string]bool{}, preview: preview}, nil
 }
 
 func (e *editor) close() { e.preview.close() }
@@ -65,6 +66,68 @@ func (e *editor) close() { e.preview.close() }
 func revision(data []byte) string {
 	hash := sha256.Sum256(data)
 	return hex.EncodeToString(hash[:])
+}
+
+var errLayoutConflict = errors.New("layout er ændret et andet sted. Genindlæs før du gemmer.")
+
+func (e *editor) layoutSnapshot() (Layout, string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.layoutSnapshotLocked()
+}
+
+func (e *editor) layoutSnapshotLocked() (Layout, string, error) {
+	data, err := os.ReadFile(e.path)
+	if err != nil {
+		return Layout{}, "", err
+	}
+	layout, err := decodeLayout(data)
+	return layout, revision(data), err
+}
+
+func (e *editor) replaceLayout(layout Layout, expectedRevision string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.saveLayoutLocked(layout, expectedRevision)
+}
+
+func (e *editor) updateLayout(mutator func(*Layout) error) (Layout, string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	layout, currentRevision, err := e.layoutSnapshotLocked()
+	if err != nil {
+		return Layout{}, "", err
+	}
+	if err := mutator(&layout); err != nil {
+		return Layout{}, "", err
+	}
+	nextRevision, err := e.saveLayoutLocked(layout, currentRevision)
+	return layout, nextRevision, err
+}
+
+func (e *editor) saveLayoutLocked(layout Layout, expectedRevision string) (string, error) {
+	if err := layout.validate(); err != nil {
+		return "", err
+	}
+	current, err := os.ReadFile(e.path)
+	if err != nil {
+		return "", err
+	}
+	if expectedRevision != revision(current) {
+		return "", errLayoutConflict
+	}
+	next, err := json.MarshalIndent(layout, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	next = append(next, '\n')
+	if err := atomicFile(e.path+".bak", current); err != nil {
+		return "", err
+	}
+	if err := atomicFile(e.path, next); err != nil {
+		return "", err
+	}
+	return revision(next), nil
 }
 
 func atomicFile(path string, data []byte) error {
@@ -198,6 +261,10 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.NotFound(w, r)
+		return
+	}
+	if r.URL.Path == "/mcp" {
+		e.serveMCP(w, r)
 		return
 	}
 	if r.URL.Path == "/api/spotify/callback" && r.Method == http.MethodGet && e.spotify != nil {
@@ -397,19 +464,12 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/layout":
 		switch r.Method {
 		case http.MethodGet:
-			e.mu.Lock()
-			data, err := os.ReadFile(e.path)
-			e.mu.Unlock()
+			layout, currentRevision, err := e.layoutSnapshot()
 			if err != nil {
 				apiError(w, 500, "kunne ikke læse layout")
 				return
 			}
-			layout, err := decodeLayout(data)
-			if err != nil {
-				apiError(w, 500, "layoutfilen er ugyldig")
-				return
-			}
-			writeJSON(w, 200, map[string]any{"layout": layout, "revision": revision(data)})
+			writeJSON(w, 200, map[string]any{"layout": layout, "revision": currentRevision})
 		case http.MethodPut:
 			var input struct {
 				Layout   Layout `json:"layout"`
@@ -423,34 +483,16 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				apiError(w, 400, err.Error())
 				return
 			}
-			e.mu.Lock()
-			current, err := os.ReadFile(e.path)
-			if err == nil && input.Revision != revision(current) {
-				e.mu.Unlock()
-				apiError(w, http.StatusConflict, "layout er ændret et andet sted. Genindlæs før du gemmer.")
+			nextRevision, err := e.replaceLayout(input.Layout, input.Revision)
+			if errors.Is(err, errLayoutConflict) {
+				apiError(w, http.StatusConflict, errLayoutConflict.Error())
 				return
 			}
-			if err == nil {
-				next, marshalErr := json.MarshalIndent(input.Layout, "", "  ")
-				if marshalErr != nil {
-					err = marshalErr
-				} else {
-					next = append(next, '\n')
-					err = atomicFile(e.path+".bak", current)
-					if err == nil {
-						err = atomicFile(e.path, next)
-					}
-				}
-				if err == nil {
-					current = next
-				}
-			}
-			e.mu.Unlock()
 			if err != nil {
 				apiError(w, 500, "kunne ikke gemme layout")
 				return
 			}
-			writeJSON(w, 200, map[string]any{"layout": input.Layout, "revision": revision(current)})
+			writeJSON(w, 200, map[string]any{"layout": input.Layout, "revision": nextRevision})
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
@@ -478,7 +520,7 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		e.previewMu.Lock()
 		defer e.previewMu.Unlock()
-		e.preview.renderWithServices(layout, time.Now().In(e.location), e.weather, e.spotify, e.calendar)
+		e.preview.renderWithServices(layout, time.Now().In(e.location), e.weather, e.spotify, e.calendar, e.system)
 		w.Header().Set("Content-Type", "image/png")
 		if err := png.Encode(w, e.preview.img); err != nil {
 			return

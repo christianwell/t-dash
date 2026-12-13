@@ -253,7 +253,7 @@ func TestCalendarEditorAPI(t *testing.T) {
 	calendar := newCalendarService(path)
 	calendar.client.Transport = calendarTestTransport(server)
 	location, _ := time.LoadLocation("Europe/Copenhagen")
-	e, err := newEditor(path, location, newWeatherService(path), newSpotifyService(path, ""), calendar, newUpdater(path, ""))
+	e, err := newEditor(path, location, newWeatherService(path), newSpotifyService(path, ""), calendar, newSystemService(), newUpdater(path, ""))
 	if err != nil {
 		t.Fatal(err)
 	}

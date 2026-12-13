@@ -1,6 +1,6 @@
 # DashboardOS
 
-An early TV dashboard based on `design/image.png`: one fixed 1920 × 1080 dark screen with an unboxed clock and weather, two main cards and a compact bottom row. The Danish/Copenhagen clock is live; weather, Spotify playback and Google Calendar events become live when configured in the editor. Other values remain editable demo text, not live integrations. The phone editor and Linux framebuffer use the same native renderer for previews and TV output. There is no browser running on the TV.
+An early TV dashboard based on `design/image.png`: one fixed 1920 × 1080 dark screen with an unboxed clock and weather, two main cards and a compact bottom row. The Danish/Copenhagen clock and Pi system readings are live; weather, Spotify playback and Google Calendar events become live when configured in the editor. Notes and tasks can be managed through the editor or MCP. Activity and AI spending remain editable demo text, not live integrations. The phone editor and Linux framebuffer use the same native renderer for previews and TV output. There is no browser running on the TV.
 
 ## Run it
 
@@ -20,7 +20,7 @@ go build -o dashboardos .
 
 For editor-only development without the TV, run `go run . -listen 127.0.0.1:8080` and open <http://127.0.0.1:8080> on this machine. For a phone on the same trusted LAN, use `-listen 0.0.0.0:8080` and open `http://PI-LAN-IP:8080`. Enter the long pairing code printed **once on the Pi terminal at startup**; keep it private. Editor HTTP traffic is unencrypted, so do not expose this port to the internet or an untrusted Wi-Fi network. Sessions last until the process restarts; restarting prints a new code and requires pairing again. The TV still runs without the network.
 
-Tap a box on the preview or in the list, drag it to a free position, or change its column, row, width, height, accent, heading and text. Add or remove boxes when space allows. The clock stays in the header; activity and spending are optional. Each change previews before saving; **Gem på skærmen** persists the layout to the private `config/local.json`, with a previous-good backup and stale-editor protection. The TV checks for a new layout once per second. Fortryd reloads saved state, Nulstil restores the sample as an unsaved draft, and Eksportér downloads the current draft (including text you entered; never store credentials in widget text). The sample `config/demo.json` stays unchanged.
+Tap a box on the preview or in the list, drag it to a free position, or change its column, row, width, height, accent, heading and text. Add or remove boxes when space allows. The clock stays in the header; notes, activity and spending are optional. Notes and tasks hold up to five visible lines; compact boxes show the first two and a `+N` count for the rest. The first task added through MCP replaces the sample tasks. System text is not editable because the box reads live temperature, memory, load and uptime from the Pi every 15 seconds. Each change previews before saving; **Gem på skærmen** persists the layout to the private `config/local.json`, with a previous-good backup and stale-editor protection. The TV checks for a new layout once per second. Fortryd reloads saved state, Nulstil restores the sample as an unsaved draft, and Eksportér downloads the current draft (including text you entered; never store credentials in widget text). The sample `config/demo.json` stays unchanged.
 
 Select **Vejret**, search for a place and select one of the matches, then save. The Pi fetches current temperature and conditions from [Open-Meteo](https://open-meteo.com/) every 15 minutes after a successful fetch, retrying once a minute on failures. The provider receives the selected coordinates; no key is needed. Weather is cached privately beside the layout (`config/local.json.weather.json`) across restarts. A failed fetch leaves the last reading visible and labels it **FORÆLDET**, while a first fetch with no connection shows **OFFLINE** rather than invented numbers. **Brug eksempeldata i stedet** switches that card back to demo mode. Open-Meteo data are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); attribution appears beside live weather on the TV and as a link in the editor. The free API is for non-commercial use.
 
@@ -63,13 +63,39 @@ DashboardOS merges up to eight feeds and deduplicates overlapping events from AU
 
 Build an ARMv7 binary from a desktop with `GOOS=linux GOARCH=arm GOARM=7 go build -o dashboardos-armv7 .`. On a 64-bit Pi OS, use `GOOS=linux GOARCH=arm64` instead. **Neither build proves display compatibility.** The framebuffer mode requires the exact resolution, RGB565 or 32-bit RGB colour channels and zero pan offset; a DRM-only setup without `/dev/fb0` needs a different display backend. Do not replace the active desktop framebuffer without checking which display it controls. On a Pi that boots to a text console, add `vt.global_cursor_default=0 consoleblank=0` to the single line in `/boot/firmware/cmdline.txt` and reboot so the console cursor does not draw over the dashboard or blank the TV.
 
+## MCP and ChatGPT
+
+DashboardOS exposes a Streamable HTTP MCP endpoint at `http://127.0.0.1:8080/mcp` in the same Go process as the editor. It accepts only loopback connections, validates the Host and any Origin header, and is not paired-editor or internet accessible. Do not reverse-proxy this path or expose it on a public interface. The TV, editor and all boxes work without MCP or an internet connection.
+
+The server provides eight tools:
+
+- `dashboard_status` reads the saved layout and live weather, music, calendar and Pi health without returning credentials, tokens or calendar URLs.
+- `dashboard_add_box` creates any supported non-clock box, with automatic or explicit placement and optional title, text, accent and weather location.
+- `dashboard_update_box` edits an existing box's title, text and accent. System text remains live.
+- `dashboard_show_note` creates or updates a Notes box with up to five short lines. Creating one requires a free four-column grid space.
+- `dashboard_add_task` and `dashboard_complete_task` manage real tasks; completing removes the matching task.
+- `dashboard_move_box` validates a new position and size on the existing grid.
+- `dashboard_remove_box` removes an optional box; the required clock stays protected.
+
+MCP writes use the same validation, atomic previous-good backup and revision checks as the phone editor. An editor with a stale revision must reload rather than overwrite an assistant's changes.
+
+For another MCP client on your computer, forward the loopback endpoint over SSH and configure the client to use `http://127.0.0.1:18081/mcp`:
+
+```sh
+ssh -N -L 18081:127.0.0.1:8080 PI-BRUGER@PI-LAN-IP
+```
+
+For ChatGPT, use OpenAI's [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels); ChatGPT cannot connect directly to a loopback URL. Your ChatGPT workspace and Platform organization must permit custom MCP plugins and tunnels. Install `tunnel-client` on the Pi, create a tunnel in Platform settings, and configure its private MCP URL as `http://127.0.0.1:8080/mcp`. Keep its runtime API key in the tunnel client's own protected configuration, never in widget text or Git. Then open [ChatGPT Plugins](https://chatgpt.com/plugins), choose **Add custom MCP server**, select **Tunnel**, and choose that tunnel. The private DashboardOS endpoint uses no application-level OAuth; the loopback restriction and authenticated OpenAI tunnel provide the boundary. Keep `tunnel-client` running for discovery and calls.
+
+After installing the plugin, select it in a chat and ask, for example, “Show a three-line evening plan on DashboardOS” or “Add ‘Water the plants’ to my dashboard tasks.” ChatGPT normally asks before write tools. Tunnel setup and a real ChatGPT call require your OpenAI account and have not been exercised by the repository tests.
+
 ## Architecture decision
 
 The appliance uses Go software drawing into one RGBA frame, with PNG output for desktop/editor inspection and a direct framebuffer blit. Its small local HTTP service is served by the same process. Only configured weather, Spotify and calendar boxes make external requests, on bounded background workers; drawing never waits on the network. The unboxed clock and sparse cards follow `image.png`; private files under `design/` are never used as runtime assets. Lato is bundled under SIL OFL 1.1; see `assets/LATO-LICENSE.txt`.
 
 Glance is a server-rendered web dashboard, Homepage is a web app, and MagicMirror² uses Electron. Each would require a resident TV browser (or Electron) on top of its server for this appliance. They remain options if measurements on the **Pi 3 Model A+** show adequate headroom, but a desktop run cannot establish that. A native LVGL/DRM renderer could be a later alternative if the framebuffer path fails on the actual display; no LVGL dependency or Pi compatibility claim is made here.
 
-The remaining milestones include long-running Pi/BRAVIA display and memory testing, then further data integrations. The `system` card does not report live telemetry. The editor has been exercised in a desktop browser at a narrow viewport, not yet on a real phone. No release or CEC result has been published.
+The remaining milestones include long-running Pi/BRAVIA display and memory testing, then further data integrations. The editor has been exercised in a desktop browser at a narrow viewport, not yet on a real phone. No release or CEC result has been published.
 
 ## Signed software updates
 

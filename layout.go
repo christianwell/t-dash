@@ -33,7 +33,7 @@ type Layout struct {
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 var widgetTypes = map[string]bool{
-	"clock": true, "weather": true, "agenda": true, "tasks": true,
+	"clock": true, "weather": true, "agenda": true, "tasks": true, "note": true,
 	"music": true, "activity": true, "spending": true, "system": true,
 }
 

@@ -133,10 +133,10 @@ func bounds(w Widget) image.Rectangle {
 }
 
 func (p *painter) render(layout Layout, now time.Time) {
-	p.renderWithServices(layout, now, nil, nil, nil)
+	p.renderWithServices(layout, now, nil, nil, nil, nil)
 }
 
-func (p *painter) renderWithServices(layout Layout, now time.Time, service *weatherService, spotify *spotifyService, calendar *calendarService) {
+func (p *painter) renderWithServices(layout Layout, now time.Time, service *weatherService, spotify *spotifyService, calendar *calendarService, system *systemService) {
 	p.rect(p.img.Bounds(), background)
 	p.text(64, 1050, 23, false, "DashboardOS · Live data mærkes LIVE · Demodata kan redigeres", muted, 1300)
 	for _, w := range layout.Widgets {
@@ -174,6 +174,14 @@ func (p *painter) renderWithServices(layout Layout, now time.Time, service *weat
 				track, status = spotify.snapshot()
 			}
 			p.music(r, w, accent, track, status)
+		case "system":
+			p.rounded(r, 20, card)
+			if system == nil {
+				p.widget(r, w, accent)
+			} else {
+				reading, status := system.snapshot()
+				p.system(r, w, accent, reading, status)
+			}
 		default:
 			p.rounded(r, 20, card)
 			p.widget(r, w, accent)
@@ -412,6 +420,74 @@ func (p *painter) weather(r image.Rectangle, accent color.RGBA, w Widget, readin
 	p.text(r.Max.X-320, r.Min.Y+327, 20, false, "Vejr: Open-Meteo · CC BY 4.0", muted, 320)
 }
 
+func contentLines(w Widget) []string {
+	lines := make([]string, 0, len(w.Lines))
+	for _, line := range w.Lines {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func taskLines(w Widget) ([]string, bool) {
+	if w.Lines == nil {
+		return []string{"Skriv oplæg til mødet", "Gennemgå noter", "Send opfølgning"}, true
+	}
+	return contentLines(w), false
+}
+
+func decimal(value float64) string {
+	return strings.Replace(fmt.Sprintf("%.1f", value), ".", ",", 1)
+}
+
+func uptimeText(seconds int64) string {
+	if seconds < 3600 {
+		return fmt.Sprintf("Oppe %d min", seconds/60)
+	}
+	if seconds < 48*3600 {
+		hours := seconds / 3600
+		if hours == 1 {
+			return "Oppe 1 time"
+		}
+		return fmt.Sprintf("Oppe %d timer", hours)
+	}
+	days := seconds / (24 * 3600)
+	if days == 1 {
+		return "Oppe 1 dag"
+	}
+	return fmt.Sprintf("Oppe %d dage", days)
+}
+
+func (p *painter) system(r image.Rectangle, w Widget, accent color.RGBA, reading SystemReading, status string) {
+	x, y, limit := r.Min.X+30, r.Min.Y+24, r.Dx()-60
+	label := "● SYSTEM · LIVE"
+	if status != "live" {
+		label = "● SYSTEM · OFFLINE"
+	}
+	p.text(x, y+22, 20, false, label, accent, limit)
+	if status != "live" {
+		p.text(x, y+76, 34, false, "Systemstatus utilgængelig", white, limit)
+		p.text(x, y+116, 23, false, "Pi’ens målinger kunne ikke læses", muted, limit)
+		return
+	}
+	temperature := "-- °C"
+	if reading.TemperatureC != nil {
+		temperature = fmt.Sprintf("%d °C", int(math.Round(*reading.TemperatureC)))
+	}
+	memory := fmt.Sprintf("%s / %s GB RAM", decimal(float64(reading.MemoryUsedMB)/1024), decimal(float64(reading.MemoryTotalMB)/1024))
+	load := "Belastning " + decimal(reading.Load1)
+	if r.Dy() <= 200 {
+		p.text(x, y+74, 34, false, temperature+" · "+memory, white, limit)
+		p.text(x, y+116, 23, false, load+" · "+uptimeText(reading.UptimeSeconds), muted, limit)
+		return
+	}
+	p.text(x, y+126, 52, false, temperature+" · "+memory, white, limit)
+	p.text(x, y+183, 29, false, load, muted, limit)
+	p.text(x, y+229, 26, false, uptimeText(reading.UptimeSeconds), muted, limit)
+	p.text(x, y+275, 23, false, reading.Architecture+" · DashboardOS "+reading.Version, muted, limit)
+}
+
 func (p *painter) widget(r image.Rectangle, w Widget, accent color.RGBA) {
 	x, y, limit := r.Min.X+38, r.Min.Y, r.Dx()-76
 	if r.Dy() <= 200 {
@@ -419,10 +495,13 @@ func (p *painter) widget(r image.Rectangle, w Widget, accent color.RGBA) {
 		return
 	}
 	p.rounded(image.Rect(r.Max.X-52, y+38, r.Max.X-42, y+48), 5, accent)
-	titles := map[string]string{"agenda": "KOMMENDE", "tasks": "OPGAVER", "activity": "GITHUB & AMP", "spending": "AI-FORBRUG", "system": "SYSTEM"}
+	titles := map[string]string{"agenda": "KOMMENDE", "tasks": "OPGAVER", "note": "NOTER", "activity": "GITHUB & AMP", "spending": "AI-FORBRUG", "system": "SYSTEM"}
 	title := titles[w.Type]
 	if w.Title != "" {
 		title = w.Title
+	}
+	if w.Type == "tasks" && w.Lines == nil {
+		title += " · DEMO"
 	}
 	p.text(x, y+53, 23, false, strings.ToUpper(title), muted, limit)
 	switch w.Type {
@@ -436,9 +515,22 @@ func (p *painter) widget(r image.Rectangle, w Widget, accent color.RGBA) {
 		p.text(x+185, y+260, 38, false, widgetLine(w, 1, "Fælles aktivitet"), white, limit-190)
 		p.text(x+185, y+296, 23, false, "Eksempelaftale", muted, limit-190)
 	case "tasks":
-		p.text(x, y+139, 38, false, "○  "+widgetLine(w, 0, "Skriv oplæg til mødet"), white, limit)
-		p.text(x, y+219, 38, false, "○  "+widgetLine(w, 1, "Gennemgå noter"), white, limit)
-		p.text(x, y+299, 38, false, "○  "+widgetLine(w, 2, "Send opfølgning"), white, limit)
+		lines, _ := taskLines(w)
+		if len(lines) == 0 {
+			p.text(x, y+139, 38, false, "Ingen opgaver", white, limit)
+			p.text(x, y+190, 26, false, "Tilføj fra editoren eller en MCP-assistent", muted, limit)
+		}
+		for index, line := range lines {
+			p.text(x, y+112+index*48, 31, false, "○  "+line, white, limit)
+		}
+	case "note":
+		lines := contentLines(w)
+		if len(lines) == 0 {
+			p.text(x, y+139, 38, false, "Ingen noter", white, limit)
+		}
+		for index, line := range lines {
+			p.text(x, y+112+index*48, 31, false, line, white, limit)
+		}
 	case "activity":
 		p.text(x, y+150, 52, false, widgetLine(w, 0, "Ingen aktivitet"), white, limit)
 		p.text(x, y+214, 29, false, widgetLine(w, 1, "Ingen konto tilsluttet"), muted, limit)
@@ -457,6 +549,39 @@ func (p *painter) compact(r image.Rectangle, w Widget, accent color.RGBA) {
 	case "system":
 		p.text(x, y+47, 34, false, widgetLine(w, 0, "Systemstatus"), white, r.Dx()-60)
 		p.text(x, y+95, 26, false, widgetLine(w, 1, "Ingen live-status"), muted, r.Dx()-60)
+	case "tasks", "note":
+		label := "NOTER"
+		if w.Type == "tasks" {
+			label = "OPGAVER"
+		}
+		if w.Title != "" {
+			label = w.Title
+		}
+		if w.Type == "tasks" && w.Lines == nil {
+			label += " · DEMO"
+		}
+		lines := contentLines(w)
+		if w.Type == "tasks" {
+			lines, _ = taskLines(w)
+		}
+		if len(lines) > 2 {
+			label += fmt.Sprintf(" · +%d", len(lines)-2)
+		}
+		p.text(x, y+18, 20, false, strings.ToUpper(label), accent, r.Dx()-60)
+		if len(lines) == 0 {
+			p.text(x, y+78, 34, false, "Intet at vise", white, r.Dx()-60)
+			return
+		}
+		for index, line := range lines[:min(len(lines), 2)] {
+			size := 34
+			if index == 1 {
+				size = 23
+			}
+			if w.Type == "tasks" {
+				line = "○  " + line
+			}
+			p.text(x, y+70+index*42, size, false, line, white, r.Dx()-60)
+		}
 	default:
 		label := w.Type
 		if w.Title != "" {
