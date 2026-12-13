@@ -18,11 +18,30 @@ go build -o dashboardos .
 ./dashboardos -fb /dev/fb0 -listen 0.0.0.0:8080
 ```
 
-For editor-only development without the TV, run `go run . -listen 127.0.0.1:8080` and open <http://127.0.0.1:8080> on this machine. For a phone on the same trusted LAN, use `-listen 0.0.0.0:8080` and open `http://PI-LAN-IP:8080`. Enter the long pairing code printed **once on the Pi terminal at startup**; keep it private. Editor HTTP traffic is unencrypted, so do not expose this port to the internet or an untrusted Wi-Fi network. Sessions last until the process restarts; restarting prints a new code and requires pairing again. The TV still runs without the network.
+For editor-only development without the TV, run `go run . -listen 127.0.0.1:8080` and open <http://127.0.0.1:8080> on this machine. For a phone on the same trusted LAN, use `-listen 0.0.0.0:8080` and open `http://PI-LAN-IP:8080`. Enter the long pairing code printed **once on the Pi terminal at startup**; keep it private. Editor HTTP traffic is unencrypted, so do not expose this port to the internet or an untrusted Wi-Fi network without the HTML login and HTTPS setup below. Sessions last until the process restarts; restarting prints a new code and requires pairing again. The TV still runs without the network.
 
 Tap a box on the preview or in the list, drag it to a free position, or change its column, row, width, height, accent, heading and text. Add or remove boxes when space allows. The clock stays in the header; notes, activity and spending are optional. Notes and tasks hold up to five visible lines; compact boxes show the first two and a `+N` count for the rest. The first task added through MCP replaces the sample tasks. System text is not editable because the box reads live temperature, memory, load and uptime from the Pi every 15 seconds. Each change previews before saving; **Gem på skærmen** persists the layout to the private `config/local.json`, with a previous-good backup and stale-editor protection. The TV checks for a new layout once per second. Fortryd reloads saved state, Nulstil restores the sample as an unsaved draft, and Eksportér downloads the current draft (including text you entered; never store credentials in widget text). The sample `config/demo.json` stays unchanged.
 
 Select **Vejret**, search for a place and select one of the matches, then save. The Pi fetches current temperature and conditions from [Open-Meteo](https://open-meteo.com/) every 15 minutes after a successful fetch, retrying once a minute on failures. The provider receives the selected coordinates; no key is needed. Weather is cached privately beside the layout (`config/local.json.weather.json`) across restarts. A failed fetch leaves the last reading visible and labels it **FORÆLDET**, while a first fetch with no connection shows **OFFLINE** rather than invented numbers. **Brug eksempeldata i stedet** switches that card back to demo mode. Open-Meteo data are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); attribution appears beside live weather on the TV and as a link in the editor. The free API is for non-commercial use.
+
+## HTML login and Cloudflare Tunnel
+
+For a public dashboard such as `https://dash-t.christianwell.xyz`, enable DashboardOS's own HTML username/password login. It uses bcrypt, a secure HttpOnly SameSite session cookie, generic login errors, and a 30-second pause after five failed attempts. The editor and its writes remain protected, and **Log ud** destroys the session. Sessions last until logout or a DashboardOS restart. Enabling this mode disables the pairing-code endpoint.
+
+Create a private `username:bcrypt-hash` file with mode 0600. For example, `htpasswd -niBC 12 YOUR_USERNAME` reads the chosen password from standard input and prints the required line; save that line without exposing it in command arguments or Git. Start the loopback service with:
+
+```sh
+go run . -listen 127.0.0.1:18081 -auth-file /private/path/dashboardos.login
+```
+
+HTML-login cookies are marked Secure, so use this mode only behind HTTPS. For Cloudflare Tunnel, add the explicit hostname before any wildcard entry and restart `cloudflared`:
+
+```yaml
+- hostname: dash-t.christianwell.xyz
+  service: http://127.0.0.1:18081
+```
+
+Cloudflare terminates public HTTPS and the existing outbound tunnel reaches the loopback Go service directly; no Caddy, public inbound port, or OpenAI credential is involved. The `/mcp` endpoint remains loopback-only and is **not** available through the public dashboard hostname. Use SSH or a separate authenticated MCP tunnel for assistant access.
 
 ## Spotify playback
 

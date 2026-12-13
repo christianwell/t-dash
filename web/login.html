@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0e1114">
+  <title>DashboardOS · Log ind</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <main class="pairing">
+    <div class="pair-card">
+      <div class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <span class="eyebrow">DASHBOARDOS · PRIVAT ADGANG</span>
+      <h1>Din skærm. Dit login.</h1>
+      <p>Log ind for at se og ændre dit dashboard. Din adgang gemmes kun i denne browser, indtil du logger ud eller skærmen genstarter.</p>
+      <form id="login-form">
+        <label for="username">Brugernavn</label>
+        <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required maxlength="64" autofocus placeholder="Dit brugernavn">
+        <label for="password">Adgangskode</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="72" placeholder="Din adgangskode">
+        <p id="login-status" class="login-status" role="status" aria-live="polite"></p>
+        <button id="login-submit" class="primary" type="submit">Log ind <span aria-hidden="true">↗</span></button>
+      </form>
+      <p class="small">Forbindelsen er krypteret med HTTPS. Login erstatter parringskoden kun på denne offentlige installation.</p>
+    </div>
+  </main>
+</body>
+</html>

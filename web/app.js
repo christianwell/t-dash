@@ -9,7 +9,7 @@ const defaults = {
 }
 const rowTop = [48, 432, 820], rowEnd = [405, 795, 994]
 let layout, saved, revision, selected, previewUrl, previewTimer, previewSequence = 0, messageTimer, weatherStatusToken
-let spotifyConnected = false, spotifyStatusToken, calendarConnected = false, calendarStatusToken
+let spotifyConnected = false, spotifyStatusToken, calendarConnected = false, calendarStatusToken, htmlLogin = false
 
 async function request(path, method = 'GET', body) {
   const res = await fetch(path, { method, credentials: 'same-origin', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -17,6 +17,7 @@ async function request(path, method = 'GET', body) {
     const data = await res.json().catch(() => ({}))
     const error = new Error(data.error || `Serveren svarede ${res.status}`)
     error.status = res.status
+    error.htmlLogin = res.headers.get('X-DashboardOS-HTML-Login') === 'true'
     throw error
   }
   return res
@@ -294,6 +295,8 @@ async function load() {
     const res = await request('/api/layout')
     const data = await res.json()
     layout = data.layout; saved = clone(layout); revision = data.revision
+    htmlLogin = !!data.htmlLogin
+    $('logout').hidden = !htmlLogin
     $('pairing').hidden = true; $('app').hidden = false
     selected = layout.widgets.some((w) => w.id === selected) ? selected : layout.widgets.find((w) => w.type !== 'clock')?.id
     syncSave()
@@ -301,10 +304,16 @@ async function load() {
     refreshWeatherStatus()
     checkUpdate()
   } catch (error) {
-    if (error.status === 401) { $('app').hidden = true; $('pairing').hidden = false }
+    if (error.status === 401 && (htmlLogin || error.htmlLogin)) { window.location.assign('/login') }
+    else if (error.status === 401) { $('app').hidden = true; $('pairing').hidden = false }
     else { $('pairing').hidden = false; notice(error.message, true) }
   }
 }
+
+$('logout').addEventListener('click', async () => {
+  try { await request('/api/logout', 'POST', {}) } catch (error) { notice(error.message, true); return }
+  window.location.assign('/login')
+})
 
 $('pair-form').addEventListener('submit', async (event) => {
   event.preventDefault()

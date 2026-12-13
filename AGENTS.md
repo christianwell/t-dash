@@ -14,7 +14,7 @@ Use `README.md` for setup and operating procedures. Preserve these repository-sp
 
 - `main.go` owns runtime modes and the framebuffer loop. `render.go` paints the same frame for PNG previews, editor previews, and TV output.
 - `layout.go` owns the versioned JSON contract: IDs, types, 12-column × 3-row bounds, overlap, colours, text limits, and one required clock. Keep `web/` and `editor.go` consistent with it.
-- `editor.go` requires pairing, protects writes from cross-origin use, previews drafts, and saves atomically with revision checks and a previous-good copy. Keep credentials out of widget text and exports.
+- `editor.go` requires pairing or the optional HTML login from `login.go`, protects writes from cross-origin use, previews drafts, and saves atomically with revision checks and a previous-good copy. Public login requires HTTPS, bcrypt, secure cookies, generic errors, and throttling; keep credentials out of widget text and exports.
 - `system.go` reads real memory, load, temperature, and uptime without shell commands. Keep unavailable metrics honest and refresh them off the rendering path.
 - `mcp.go` and `mcp_tools.go` expose only the loopback MCP endpoint and validated dashboard actions. Preserve Host/Origin checks and revision-checked writes; never expose credentials, integration URLs, arbitrary shell access, or a public listener.
 - `weather.go` fetches Open-Meteo only after configuration and caches readings privately; label stale or unavailable readings instead of replacing them with samples.
@@ -23,7 +23,7 @@ Use `README.md` for setup and operating procedures. Preserve these repository-sp
 
 ## Private data
 
-- Keep private layouts, credentials, tokens, calendar URLs, integration caches, pairing codes, logs, `design/`, and signing keys out of Git and shared screenshots. Store private integration files beside the layout with mode 0600 and never print their contents.
+- Keep private layouts, credentials, password hashes, tokens, calendar URLs, integration caches, pairing codes, logs, `design/`, and signing keys out of Git and shared screenshots. Store private integration files beside the layout with mode 0600 and never print their contents.
 - Startup and journal logs contain the current pairing code; redact them before sharing. `scripts/update.pub` is public, but its private key stays outside the repository. Keep demo data synthetic and retain third-party notices and attribution.
 
 ## Verification

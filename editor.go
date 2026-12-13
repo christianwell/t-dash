@@ -34,6 +34,7 @@ type editor struct {
 	calendar  *calendarService
 	system    *systemService
 	updates   *updater
+	login     *loginService
 	code      string
 	mu        sync.Mutex
 	sessions  map[string]bool
@@ -253,6 +254,9 @@ func spotifyRedirect(r *http.Request) (string, bool) {
 func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if e.login != nil {
+		w.Header().Set("X-DashboardOS-HTML-Login", "true")
+	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	if r.URL.Path == "/api/health" && r.Method == http.MethodGet {
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
@@ -285,9 +289,53 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if e.login != nil && r.URL.Path == "/api/login" {
+		e.handleLogin(w, r)
+		return
+	}
+	if r.URL.Path == "/login" {
+		if e.login == nil {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if e.authenticated(r) {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		data, _ := editorFiles.ReadFile("web/login.html")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(data)
+		return
+	}
+	if r.URL.Path == "/login.js" {
+		if e.login == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		data, _ := editorFiles.ReadFile("web/login.js")
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write(data)
+		return
+	}
+	if r.URL.Path == "/" && e.login != nil && !e.authenticated(r) {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
 	if r.URL.Path == "/" || r.URL.Path == "/app.js" || r.URL.Path == "/style.css" {
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if r.URL.Path == "/app.js" && e.login != nil && !e.authenticated(r) {
+			apiError(w, http.StatusUnauthorized, "login kræves")
 			return
 		}
 		path, contentType := "web/index.html", "text/html; charset=utf-8"
@@ -302,6 +350,10 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write(data)
 		return
 	}
+	if e.login != nil && r.URL.Path == "/api/pair" {
+		http.NotFound(w, r)
+		return
+	}
 	if r.URL.Path == "/api/pair" && r.Method == http.MethodPost {
 		var input struct {
 			Code string `json:"code"`
@@ -314,23 +366,30 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			apiError(w, http.StatusUnauthorized, "forkert parringskode")
 			return
 		}
-		session, err := randomCode()
+		session, err := e.createSession()
 		if err != nil {
 			apiError(w, 500, "kunne ikke oprette session")
 			return
 		}
-		e.mu.Lock()
-		e.sessions[session] = true
-		e.mu.Unlock()
-		http.SetCookie(w, &http.Cookie{Name: "dashboard_session", Value: session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil})
+		http.SetCookie(w, e.sessionCookie(r, session))
 		writeJSON(w, 200, map[string]bool{"paired": true})
 		return
 	}
 	if !e.authenticated(r) {
-		apiError(w, http.StatusUnauthorized, "parring kræves")
+		if e.login != nil {
+			apiError(w, http.StatusUnauthorized, "login kræves")
+		} else {
+			apiError(w, http.StatusUnauthorized, "parring kræves")
+		}
 		return
 	}
 	switch r.URL.Path {
+	case "/api/logout":
+		if e.login == nil {
+			http.NotFound(w, r)
+			return
+		}
+		e.handleLogout(w, r)
 	case "/api/calendar":
 		if e.calendar == nil {
 			http.NotFound(w, r)
@@ -469,7 +528,7 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				apiError(w, 500, "kunne ikke læse layout")
 				return
 			}
-			writeJSON(w, 200, map[string]any{"layout": layout, "revision": currentRevision})
+			writeJSON(w, 200, map[string]any{"layout": layout, "revision": currentRevision, "htmlLogin": e.login != nil})
 		case http.MethodPut:
 			var input struct {
 				Layout   Layout `json:"layout"`
