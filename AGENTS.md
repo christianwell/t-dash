@@ -7,7 +7,7 @@ Follow `README.md` for how to run the app, use the phone editor, install on a Pi
 - One Raspberry Pi 3 Model A+ with 512 MB shared RAM drives one 1920 × 1080 TV. The TV has one fixed, non-scrolling screen; all editing happens on a phone or laptop. Do not require a resident Chromium/Electron process, another server, or a hosted backend.
 - Keep the sparse TV composition: unboxed clock and weather, two main cards, compact bottom row, dark background and restrained mint accents. The private design images under `design/` are references only; render actual text and components rather than shipping their pixels.
 - UI text is Danish; time is 24-hour Europe/Copenhagen with daylight-saving transitions; weather is metric. Label sample values as demo, stale readings as stale, and unavailable live data as offline. Clock and cached content must remain usable without Wi-Fi.
-- Pi display support is conditional. `framebuffer_linux.go` currently accepts only a 1920 × 1080, 32-bit `/dev/fb0` with zero pan offset. A DRM-only system needs a separate backend; do not claim that a cross-build or desktop preview proves TV compatibility.
+- Pi display support is conditional. `framebuffer_linux.go` accepts a 1920 × 1080, RGB565 (16-bit) or RGB888 (32-bit) `/dev/fb0` with zero pan offset. A DRM-only system with no fbdev emulation needs a separate backend; do not infer support from a cross-build or desktop preview.
 
 ## Where behavior lives
 

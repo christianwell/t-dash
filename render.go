@@ -234,7 +234,7 @@ func (p *painter) widget(r image.Rectangle, w Widget, accent color.RGBA) {
 		p.text(x, y+166, 72, true, widgetLine(w, 0, "Ingen data"), white, limit)
 		p.text(x, y+226, 29, false, widgetLine(w, 1, "Ingen konto tilsluttet"), muted, limit)
 	case "system":
-		p.text(x, y+166, 52, false, widgetLine(w, 0, "Status afventer Pi-test"), white, limit)
+		p.text(x, y+166, 52, false, widgetLine(w, 0, "Ingen live-status"), white, limit)
 	}
 }
 
@@ -247,7 +247,7 @@ func (p *painter) compact(r image.Rectangle, w Widget, accent color.RGBA) {
 		p.text(x+145, y+50, 38, false, widgetLine(w, 0, "Stille aftener"), white, r.Dx()-175)
 		p.text(x+145, y+90, 26, false, widgetLine(w, 1, "Demoartist · eksempel, ikke live"), muted, r.Dx()-175)
 	case "system":
-		p.text(x, y+47, 34, false, widgetLine(w, 0, "Pi-test afventer"), white, r.Dx()-60)
+		p.text(x, y+47, 34, false, widgetLine(w, 0, "Systemstatus"), white, r.Dx()-60)
 		p.text(x, y+95, 26, false, widgetLine(w, 1, "Ingen live-status"), muted, r.Dx()-60)
 	default:
 		label := w.Type

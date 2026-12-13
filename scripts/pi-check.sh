@@ -22,7 +22,7 @@ cat /sys/class/graphics/fb0/modes 2>/dev/null || echo 'unavailable'
 printf 'time,cpu_lifetime_pct,rss_kib,mem_available_kib,swap_free_kib,temp_millicelsius\n'
 elapsed=0
 while [ "$elapsed" -lt "$seconds" ]; do
-    if ! kill -0 "$pid" 2>/dev/null; then
+    if [ ! -d "/proc/$pid" ]; then
         echo "dashboard process exited at ${elapsed}s" >&2
         exit 1
     fi
