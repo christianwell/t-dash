@@ -304,10 +304,23 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case http.MethodGet:
 			track, status := e.spotify.snapshot()
 			_, local := spotifyRedirect(r)
-			writeJSON(w, 200, map[string]any{"configured": e.spotify.clientID != "", "status": status, "track": track, "local": local})
+			writeJSON(w, 200, map[string]any{"configured": e.spotify.currentClientID() != "", "editable": !e.spotify.clientIDLocked, "status": status, "track": track, "local": local})
+		case http.MethodPut:
+			var input struct {
+				ClientID string `json:"clientId"`
+			}
+			if err := decodeRequest(r, &input); err != nil {
+				apiError(w, 400, err.Error())
+				return
+			}
+			if err := e.spotify.setClientID(input.ClientID); err != nil {
+				apiError(w, 400, "klient-ID’et kunne ikke gemmes. Kontrollér det og prøv igen.")
+				return
+			}
+			writeJSON(w, 200, map[string]bool{"configured": true})
 		case http.MethodPost:
 			redirect, local := spotifyRedirect(r)
-			if !local || e.spotify.clientID == "" {
+			if !local || e.spotify.currentClientID() == "" {
 				apiError(w, 403, "Spotify kræver editoren på 127.0.0.1 og et klient-ID")
 				return
 			}

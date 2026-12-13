@@ -136,7 +136,8 @@ async function refreshSpotifyStatus() {
     const data = await res.json()
     if (chosen()?.type !== 'music') return
     const labels = { live: 'Spotify spiller nu', idle: 'Spotify er forbundet · intet spiller', loading: 'Henter musik fra Spotify …', offline: 'Spotify er offline · prøver igen', reauthorize: 'Spotify skal forbindes igen', disconnected: 'Musikboksen viser eksempeldata' }
-    $('spotify-status').textContent = !data.configured ? 'Tilføj et Spotify-klient-ID på Pi’en for at forbinde.' : labels[data.status]
+    $('spotify-status').textContent = !data.configured ? 'Indsæt dit Spotify-klient-ID for at forbinde.' : labels[data.status]
+    $('spotify-client-settings').hidden = !data.editable || !['disconnected', 'reauthorize'].includes(data.status)
     $('spotify-connect').hidden = !data.configured || !data.local || !['disconnected', 'reauthorize'].includes(data.status)
     $('spotify-disconnect').hidden = data.status === 'disconnected'
     spotifyConnected = data.status !== 'disconnected'
@@ -146,6 +147,19 @@ async function refreshSpotifyStatus() {
   } catch { $('spotify-status').textContent = 'Spotify-status kunne ikke hentes.' }
 }
 
+$('spotify-save-client').addEventListener('click', async () => {
+  const clientId = $('spotify-client-id').value.trim()
+  if (clientId.length !== 32) { notice('Klient-ID’et skal have 32 tegn.', true); return }
+  $('spotify-save-client').disabled = true
+  try {
+    await request('/api/spotify', 'PUT', { clientId })
+    $('spotify-client-id').value = ''
+    await refreshSpotifyStatus()
+    notice('Spotify-klient-ID’et er gemt privat på skærmen.')
+  } catch (error) { notice(error.message, true) }
+  finally { $('spotify-save-client').disabled = false }
+})
+$('spotify-client-id').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); $('spotify-save-client').click() } })
 $('spotify-connect').addEventListener('click', async () => {
   try {
     const res = await request('/api/spotify', 'POST')

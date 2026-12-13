@@ -68,6 +68,10 @@
             <p class="weather-credit">Vejrdata fra <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a> (CC BY 4.0). Kun det valgte sted sendes til tjenesten.</p>
           </div>
           <div id="spotify-settings" class="weather-settings" hidden>
+            <div id="spotify-client-settings" hidden>
+              <label for="spotify-client-id">Spotify-klient-ID</label>
+              <div class="location-search"><input id="spotify-client-id" maxlength="32" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="32 tegn fra Developer Dashboard"><button id="spotify-save-client" type="button">Gem</button></div>
+            </div>
             <p id="spotify-status" class="weather-status" role="status"></p>
             <button id="spotify-connect" class="subtle" type="button" hidden>Forbind Spotify ↗</button>
             <button id="spotify-disconnect" class="subtle" type="button" hidden>Afbryd Spotify</button>

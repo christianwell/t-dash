@@ -8,5 +8,6 @@ config/local.json
 config/local.json.bak
 config/*.weather.json
 config/*.spotify.json
+config/*.spotify-client
 config/*.calendar.json
 config/.update/

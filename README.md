@@ -38,7 +38,7 @@ For a local development run, start DashboardOS with the app's public client ID (
 go run . -listen 127.0.0.1:8080 -spotify-client-id 'DIT_CLIENT_ID'
 ```
 
-On a managed Pi, set the ID without editing the installed service file: run `sudo systemctl edit dashboardos.service`, add the following with your ID, then run `sudo systemctl restart dashboardos.service`:
+On a managed Pi, select **Musik** in the paired editor, paste the client ID and choose **Gem**. It is stored as `layout.json.spotify-client` with mode 0600, requires no sudo, and survives restarts. Saving a different ID removes the previous app's tokens. Alternatively, set the ID through a systemd override with `sudo systemctl edit dashboardos.service`, then restart the service:
 
 ```ini
 [Service]

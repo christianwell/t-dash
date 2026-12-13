@@ -36,6 +36,8 @@ func (e spotifyAPIError) Error() string {
 type spotifyService struct {
 	client                    *http.Client
 	clientID, path            string
+	clientPath                string
+	clientIDLocked            bool
 	accountsURL, apiURL       string
 	networkMu                 sync.Mutex
 	mu                        sync.Mutex
@@ -47,7 +49,13 @@ type spotifyService struct {
 }
 
 func newSpotifyService(path, clientID string) *spotifyService {
-	s := &spotifyService{client: &http.Client{Timeout: 8 * time.Second}, clientID: strings.TrimSpace(clientID), path: path + ".spotify.json", accountsURL: "https://accounts.spotify.com", apiURL: "https://api.spotify.com/v1/me/player/currently-playing", status: "disconnected"}
+	configuredID := strings.TrimSpace(clientID)
+	s := &spotifyService{client: &http.Client{Timeout: 8 * time.Second}, clientID: configuredID, clientPath: path + ".spotify-client", clientIDLocked: configuredID != "", path: path + ".spotify.json", accountsURL: "https://accounts.spotify.com", apiURL: "https://api.spotify.com/v1/me/player/currently-playing", status: "disconnected"}
+	if s.clientID == "" {
+		if data, err := os.ReadFile(s.clientPath); err == nil && len(data) <= 128 {
+			s.clientID = strings.TrimSpace(string(data))
+		}
+	}
 	if s.clientID == "" {
 		return s
 	}
@@ -59,6 +67,47 @@ func newSpotifyService(path, clientID string) *spotifyService {
 		}
 	}
 	return s
+}
+
+func (s *spotifyService) currentClientID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.clientID
+}
+
+func (s *spotifyService) setClientID(clientID string) error {
+	clientID = strings.TrimSpace(clientID)
+	if s.clientIDLocked {
+		return errors.New("Spotify client ID is set by the service environment")
+	}
+	if len(clientID) != 32 {
+		return errors.New("Spotify client ID must contain 32 letters or numbers")
+	}
+	for _, char := range clientID {
+		if !((char >= '0' && char <= '9') || (char >= 'a' && char <= 'f') || (char >= 'A' && char <= 'F')) {
+			return errors.New("Spotify client ID must be hexadecimal")
+		}
+	}
+	s.networkMu.Lock()
+	defer s.networkMu.Unlock()
+	s.mu.Lock()
+	oldID := s.clientID
+	s.mu.Unlock()
+	if oldID == clientID {
+		return nil
+	}
+	if err := atomicFile(s.clientPath, []byte(clientID+"\n")); err != nil {
+		return err
+	}
+	if err := os.Remove(s.path); err != nil && !os.IsNotExist(err) {
+		_ = atomicFile(s.clientPath, []byte(oldID+"\n"))
+		return err
+	}
+	s.mu.Lock()
+	s.clientID, s.token, s.track, s.status = clientID, spotifyToken{}, nil, "disconnected"
+	s.state, s.verifier, s.redirect = "", "", ""
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *spotifyService) snapshot() (*spotifyTrack, string) {
@@ -86,7 +135,7 @@ func (s *spotifyService) start(redirect string) (string, error) {
 	s.mu.Unlock()
 	u, _ := url.Parse(s.accountsURL + "/authorize")
 	q := u.Query()
-	q.Set("client_id", s.clientID)
+	q.Set("client_id", s.currentClientID())
 	q.Set("response_type", "code")
 	q.Set("redirect_uri", redirect)
 	q.Set("scope", "user-read-currently-playing")
@@ -117,7 +166,7 @@ func (s *spotifyService) finish(ctx context.Context, state, code string) error {
 // exchange serializes token writes with refreshes and disconnects. The caller
 // must hold networkMu so a completed request cannot resurrect a disconnected account.
 func (s *spotifyService) exchange(ctx context.Context, form url.Values, oldRefresh string) error {
-	form.Set("client_id", s.clientID)
+	form.Set("client_id", s.currentClientID())
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.accountsURL+"/api/token", strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
@@ -198,7 +247,7 @@ func (s *spotifyService) refresh(ctx context.Context) {
 	s.mu.Lock()
 	token := s.token
 	s.mu.Unlock()
-	if token.Refresh == "" || s.clientID == "" {
+	if token.Refresh == "" || s.currentClientID() == "" {
 		return
 	}
 	if time.Now().After(token.Expires.Add(-time.Minute)) {

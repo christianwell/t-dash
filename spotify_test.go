@@ -144,13 +144,41 @@ func TestSpotifyAuthorizationPlaybackAndRecovery(t *testing.T) {
 	}
 }
 
+func TestSpotifyClientIDChangeClearsAuthorization(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "layout.json")
+	s := newSpotifyService(path, "")
+	if err := s.setClientID("0123456789abcdef0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.token = spotifyToken{Refresh: "old-app-token"}
+	s.track = &spotifyTrack{Title: "Old track"}
+	s.status = "live"
+	s.mu.Unlock()
+	if err := atomicFile(s.path, []byte(`{"refresh":"old-app-token"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setClientID("fedcba9876543210fedcba9876543210"); err != nil {
+		t.Fatal(err)
+	}
+	if s.currentClientID() != "fedcba9876543210fedcba9876543210" {
+		t.Fatal("new client ID was not saved")
+	}
+	if track, status := s.snapshot(); status != "disconnected" || track != nil {
+		t.Fatalf("client ID change retained old account state: %#v %s", track, status)
+	}
+	if _, err := os.Stat(s.path); !os.IsNotExist(err) {
+		t.Fatal("client ID change retained old tokens")
+	}
+}
+
 func TestSpotifyEditorAuthorizationIsPairedAndLoopbackOnly(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "layout.json")
 	if err := initializeConfig(path); err != nil {
 		t.Fatal(err)
 	}
 	location, _ := time.LoadLocation("Europe/Copenhagen")
-	spotify := newSpotifyService(path, "dashboard-client")
+	spotify := newSpotifyService(path, "")
 	e, err := newEditor(path, location, newWeatherService(path), spotify, newCalendarService(path), newUpdater(path, ""))
 	if err != nil {
 		t.Fatal(err)
@@ -178,6 +206,15 @@ func TestSpotifyEditorAuthorizationIsPairedAndLoopbackOnly(t *testing.T) {
 		t.Fatalf("pair: %d", paired.Code)
 	}
 	cookie := paired.Result().Cookies()[0]
+	if got := call("PUT", "http://dashboard.local/api/spotify", `{"clientId":"not-a-client-id"}`, cookie, "192.0.2.10:1234").Code; got != 400 {
+		t.Fatalf("invalid Spotify client ID accepted: %d", got)
+	}
+	if got := call("PUT", "http://dashboard.local/api/spotify", `{"clientId":"0123456789abcdef0123456789abcdef"}`, cookie, "192.0.2.10:1234").Code; got != 200 {
+		t.Fatalf("valid Spotify client ID rejected: %d", got)
+	}
+	if restored := newSpotifyService(path, ""); restored.currentClientID() != "0123456789abcdef0123456789abcdef" {
+		t.Fatal("Spotify client ID did not survive restart")
+	}
 	if got := call("POST", "http://dashboard.local/api/spotify", `{}`, cookie, "192.0.2.10:1234").Code; got != 403 {
 		t.Fatalf("LAN OAuth start accepted: %d", got)
 	}
