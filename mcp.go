@@ -69,7 +69,7 @@ func writeMCPError(w http.ResponseWriter, status int, id json.RawMessage, code i
 }
 
 func (e *editor) serveMCP(w http.ResponseWriter, r *http.Request) {
-	if !localMCPRequest(r) {
+	if e.oauth == nil && !localMCPRequest(r) {
 		if r.Header.Get("Origin") != "" && loopbackHost(r.Host) {
 			apiError(w, http.StatusForbidden, "MCP accepterer kun lokale anmodninger med samme oprindelse")
 			return
@@ -203,7 +203,7 @@ func dashboardTools() []map[string]any {
 	id := map[string]any{"type": "string", "description": "Widget ID from dashboard_status"}
 	widgetID := map[string]any{"type": "string", "description": "Optional widget ID when more than one box of this type exists"}
 	text := map[string]any{"type": "string", "minLength": 1, "maxLength": 80}
-	return []map[string]any{
+	tools := []map[string]any{
 		{
 			"name": "dashboard_status", "title": "Read dashboard",
 			"description": "Use this to read the current boxes, notes and tasks plus live weather, music, calendar and Raspberry Pi health. It never returns credentials, tokens or calendar URLs.",
@@ -275,4 +275,8 @@ func dashboardTools() []map[string]any {
 			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": true, "openWorldHint": false},
 		},
 	}
+	for _, tool := range tools {
+		tool["_meta"] = map[string]any{"securitySchemes": []map[string]any{{"type": "oauth2", "scopes": []string{oauthScope}}}}
+	}
+	return tools
 }

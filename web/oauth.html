@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0e1114">
+  <title>DashboardOS · Giv adgang</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="pairing">
+    <div class="pair-card">
+      <div class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <span class="eyebrow">DASHBOARDOS · ASSISTENTADGANG</span>
+      <h1>Giv __CLIENT_NAME__ adgang?</h1>
+      <p>Assistenten kan læse dashboardets nuværende indhold og live-status samt oprette, ændre, flytte og fjerne bokse. Den kan ikke læse dine adgangskoder, tokens eller private kalenderadresser.</p>
+      <form method="post">
+        __OAUTH_FIELDS__
+        <div class="oauth-actions">
+          <button class="subtle" type="submit" name="decision" value="deny">Afvis</button>
+          <button class="primary" type="submit" name="decision" value="approve">Giv adgang <span aria-hidden="true">↗</span></button>
+        </div>
+      </form>
+      <p class="small">Adgangen gælder kun dette DashboardOS MCP-endepunkt. ChatGPT beder normalt om bekræftelse, før den ændrer skærmen.</p>
+    </div>
+  </main>
+</body>
+</html>

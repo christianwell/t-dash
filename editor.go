@@ -35,6 +35,7 @@ type editor struct {
 	system    *systemService
 	updates   *updater
 	login     *loginService
+	oauth     *oauthService
 	code      string
 	mu        sync.Mutex
 	sessions  map[string]bool
@@ -267,7 +268,19 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if e.oauth != nil && r.URL.Path == "/.well-known/oauth-authorization-server" {
+		e.oauth.serveMetadata(w, r, true)
+		return
+	}
+	if e.oauth != nil && (r.URL.Path == "/.well-known/oauth-protected-resource" || r.URL.Path == "/.well-known/oauth-protected-resource/mcp") {
+		e.oauth.serveMetadata(w, r, false)
+		return
+	}
 	if r.URL.Path == "/mcp" {
+		if e.oauth != nil && !e.oauth.authorizedMCP(r) {
+			e.oauth.challenge(w)
+			return
+		}
 		e.serveMCP(w, r)
 		return
 	}
@@ -289,6 +302,19 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if e.oauth != nil {
+		switch r.URL.Path {
+		case "/oauth/register":
+			e.oauth.register(w, r)
+			return
+		case "/oauth/token":
+			e.oauth.token(w, r)
+			return
+		case "/oauth/authorize":
+			e.oauth.authorize(e, w, r)
+			return
+		}
+	}
 	if e.login != nil && r.URL.Path == "/api/login" {
 		e.handleLogin(w, r)
 		return
@@ -303,7 +329,11 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if e.authenticated(r) {
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+			next := oauthLoginNext(r.URL.Query().Get("next"))
+			if next == "" {
+				next = "/"
+			}
+			http.Redirect(w, r, next, http.StatusSeeOther)
 			return
 		}
 		data, _ := editorFiles.ReadFile("web/login.html")

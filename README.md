@@ -41,7 +41,7 @@ HTML-login cookies are marked Secure, so use this mode only behind HTTPS. For Cl
   service: http://127.0.0.1:18081
 ```
 
-Cloudflare terminates public HTTPS and the existing outbound tunnel reaches the loopback Go service directly; no Caddy, public inbound port, or OpenAI credential is involved. The `/mcp` endpoint remains loopback-only and is **not** available through the public dashboard hostname. Use SSH or a separate authenticated MCP tunnel for assistant access.
+Cloudflare terminates public HTTPS and the existing outbound tunnel reaches the loopback Go service directly; no Caddy, public inbound port, or OpenAI credential is involved. The `/mcp` endpoint remains loopback-only unless OAuth MCP is explicitly enabled below.
 
 ## Spotify playback
 
@@ -84,7 +84,7 @@ Build an ARMv7 binary from a desktop with `GOOS=linux GOARCH=arm GOARM=7 go buil
 
 ## MCP and ChatGPT
 
-DashboardOS exposes a Streamable HTTP MCP endpoint at `http://127.0.0.1:8080/mcp` in the same Go process as the editor. It accepts only loopback connections, validates the Host and any Origin header, and is not paired-editor or internet accessible. Do not reverse-proxy this path or expose it on a public interface. The TV, editor and all boxes work without MCP or an internet connection.
+DashboardOS exposes a Streamable HTTP MCP endpoint at `http://127.0.0.1:8080/mcp` in the same Go process as the editor. By default it accepts only loopback connections, validates the Host and any Origin header, and is not paired-editor or internet accessible. Do not expose it publicly without the OAuth mode below. The TV, editor and all boxes work without MCP or an internet connection.
 
 The server provides eight tools:
 
@@ -104,9 +104,17 @@ For another MCP client on your computer, forward the loopback endpoint over SSH 
 ssh -N -L 18081:127.0.0.1:8080 PI-BRUGER@PI-LAN-IP
 ```
 
-For ChatGPT, use OpenAI's [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels); ChatGPT cannot connect directly to a loopback URL. Your ChatGPT workspace and Platform organization must permit custom MCP plugins and tunnels. Install `tunnel-client` on the Pi, create a tunnel in Platform settings, and configure its private MCP URL as `http://127.0.0.1:8080/mcp`. Keep its runtime API key in the tunnel client's own protected configuration, never in widget text or Git. Then open [ChatGPT Plugins](https://chatgpt.com/plugins), choose **Add custom MCP server**, select **Tunnel**, and choose that tunnel. The private DashboardOS endpoint uses no application-level OAuth; the loopback restriction and authenticated OpenAI tunnel provide the boundary. Keep `tunnel-client` running for discovery and calls.
+For public ChatGPT MCP, enable OAuth with the canonical HTTPS origin in addition to `-auth-file`:
 
-After installing the plugin, select it in a chat and ask, for example, “Show a three-line evening plan on DashboardOS” or “Add ‘Water the plants’ to my dashboard tasks.” ChatGPT normally asks before write tools. Tunnel setup and a real ChatGPT call require your OpenAI account and have not been exercised by the repository tests.
+```sh
+go run . -listen 127.0.0.1:18081 -auth-file /private/path/dashboardos.login -public-url https://dash-t.christianwell.xyz
+```
+
+DashboardOS publishes OAuth protected-resource and authorization-server metadata, supports ChatGPT dynamic client registration, and uses authorization codes with S256 PKCE. Redirects are restricted to ChatGPT, codes expire after two minutes and are single-use, and opaque access tokens expire after eight hours. Tokens are hashed in memory and bound to the exact `/mcp` resource; client registrations live in `layout.json.oauth-clients.json` with mode 0600. Restarting expires browser sessions and access tokens but keeps client registrations.
+
+In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **Add custom MCP server**, enter `https://dash-t.christianwell.xyz/mcp`, and select **OAuth** with dynamic client registration. ChatGPT opens the normal DashboardOS HTML login; sign in and choose **Giv adgang**. No API key or OpenAI Platform tunnel is needed. An [OpenAI Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) remains an alternative if public MCP is disabled.
+
+After installing the plugin, select it in a chat and ask, for example, “Show a three-line evening plan on DashboardOS” or “Create a new box with my morning routine.” ChatGPT normally asks before write tools. A real ChatGPT connection requires your account and workspace permission; the repository tests exercise the OAuth and MCP flows without confirming that external account behavior.
 
 ## Architecture decision
 

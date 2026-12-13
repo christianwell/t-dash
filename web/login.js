@@ -16,7 +16,9 @@ form.addEventListener('submit', async (event) => {
     const data = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(data.error || `Serveren svarede ${response.status}`)
     form.password.value = ''
-    window.location.assign('/')
+    const requested = new URLSearchParams(window.location.search).get('next') || ''
+    const next = requested.startsWith('/oauth/authorize?') && !requested.startsWith('//') ? requested : '/'
+    window.location.assign(next)
   } catch (error) {
     status.textContent = error.message
     status.classList.add('error')

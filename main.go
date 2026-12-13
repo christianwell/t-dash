@@ -22,6 +22,7 @@ func main() {
 	device := flag.String("fb", "", "Linux framebuffer device; keep running and refresh the clock")
 	listen := flag.String("listen", "", "serve paired phone editor on this address, e.g. 0.0.0.0:8080")
 	authFile := flag.String("auth-file", os.Getenv("DASHBOARDOS_AUTH_FILE"), "private username:bcrypt file for HTML login (HTTPS required)")
+	publicURL := flag.String("public-url", os.Getenv("DASHBOARDOS_PUBLIC_URL"), "public HTTPS origin for OAuth MCP, e.g. https://dash-t.example.com")
 	spotifyClientID := flag.String("spotify-client-id", os.Getenv("DASHBOARDOS_SPOTIFY_CLIENT_ID"), "Spotify developer app client ID for read-only now playing")
 	updateKey := flag.String("update-key", "", "trusted Ed25519 release public key PEM (required for signed updates)")
 	managedUpdate := flag.Bool("managed-update", false, "allow paired editor to stage verified updates (requires dashboardos-update.path)")
@@ -78,6 +79,15 @@ func main() {
 		}
 		if *authFile != "" {
 			e.login, err = loadLoginService(*authFile)
+			if err != nil {
+				log.Fatal(err)
+			}
+		}
+		if *publicURL != "" {
+			if e.login == nil {
+				log.Fatal("public-url requires HTML login with -auth-file")
+			}
+			e.oauth, err = newOAuthService(*config, *publicURL)
 			if err != nil {
 				log.Fatal(err)
 			}

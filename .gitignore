@@ -11,4 +11,5 @@ config/*.spotify.json
 config/*.spotify-client
 config/*.calendar.json
 config/*.login
+config/*.oauth-clients.json
 config/.update/

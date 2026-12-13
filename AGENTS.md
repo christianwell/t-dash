@@ -16,14 +16,14 @@ Use `README.md` for setup and operating procedures. Preserve these repository-sp
 - `layout.go` owns the versioned JSON contract: IDs, types, 12-column × 3-row bounds, overlap, colours, text limits, and one required clock. Keep `web/` and `editor.go` consistent with it.
 - `editor.go` requires pairing or the optional HTML login from `login.go`, protects writes from cross-origin use, previews drafts, and saves atomically with revision checks and a previous-good copy. Public login requires HTTPS, bcrypt, secure cookies, generic errors, and throttling; keep credentials out of widget text and exports.
 - `system.go` reads real memory, load, temperature, and uptime without shell commands. Keep unavailable metrics honest and refresh them off the rendering path.
-- `mcp.go` and `mcp_tools.go` expose only the loopback MCP endpoint and validated dashboard actions. Preserve Host/Origin checks and revision-checked writes; never expose credentials, integration URLs, arbitrary shell access, or a public listener.
+- `mcp.go` and `mcp_tools.go` expose validated dashboard actions over loopback or OAuth from `oauth.go`. Preserve Host/Origin checks, PKCE, ChatGPT-only redirects, single-use codes, exact resource binding, token expiry, and revision-checked writes; never expose credentials, integration URLs, arbitrary shell access, or unauthenticated public MCP.
 - `weather.go` fetches Open-Meteo only after configuration and caches readings privately; label stale or unavailable readings instead of replacing them with samples.
 - `spotify.go` is read-only and uses OAuth PKCE with loopback redirects, never a client secret or LAN redirect. Serialize refreshes with disconnects and clear tokens when the client ID changes. Poll playback and download artwork in bounded background work, cache artwork by URL, and interpolate progress locally.
 - `calendar.go` and `ical.go` merge private Google Calendar and AULA feeds. Allow only the exact HTTPS Google host or AULA and its subdomains, reject redirects, bound recurrence, deduplicate AULA events, and mark cached events stale after failures.
 
 ## Private data
 
-- Keep private layouts, credentials, password hashes, tokens, calendar URLs, integration caches, pairing codes, logs, `design/`, and signing keys out of Git and shared screenshots. Store private integration files beside the layout with mode 0600 and never print their contents.
+- Keep private layouts, credentials, password hashes, OAuth client files, tokens, calendar URLs, integration caches, pairing codes, logs, `design/`, and signing keys out of Git and shared screenshots. Store private integration files beside the layout with mode 0600 and never print their contents.
 - Startup and journal logs contain the current pairing code; redact them before sharing. `scripts/update.pub` is public, but its private key stays outside the repository. Keep demo data synthetic and retain third-party notices and attribution.
 
 ## Verification

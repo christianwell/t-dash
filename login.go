@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -65,6 +66,14 @@ func (s *loginService) authenticate(username, password string) (bool, time.Durat
 		return false, 30 * time.Second
 	}
 	return false, 0
+}
+
+func oauthLoginNext(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.IsAbs() || parsed.Host != "" || parsed.Path != "/oauth/authorize" || parsed.RawQuery == "" || parsed.Fragment != "" {
+		return ""
+	}
+	return raw
 }
 
 func (e *editor) createSession() (string, error) {
