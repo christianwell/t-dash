@@ -126,7 +126,7 @@ func TestOAuthChatGPTFlowProtectsPublicMCP(t *testing.T) {
 	}
 	registered := loginTestRequest(t, e, http.MethodPost, "/oauth/register", map[string]any{
 		"client_name": "ChatGPT", "redirect_uris": []string{oauthTestRedirect}, "token_endpoint_auth_method": "none",
-		"grant_types": []string{"authorization_code"}, "response_types": []string{"code"},
+		"grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"},
 	}, nil)
 	if registered.Code != http.StatusCreated {
 		t.Fatalf("DCR failed: %d %s", registered.Code, registered.Body.String())
@@ -174,11 +174,12 @@ func TestOAuthChatGPTFlowProtectsPublicMCP(t *testing.T) {
 		t.Fatalf("token exchange failed: %d %s", tokenResponse.Code, tokenResponse.Body.String())
 	}
 	var token struct {
-		AccessToken string `json:"access_token"`
-		Type        string `json:"token_type"`
-		Resource    string `json:"resource"`
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		Type         string `json:"token_type"`
+		Resource     string `json:"resource"`
 	}
-	if err := json.Unmarshal(tokenResponse.Body.Bytes(), &token); err != nil || token.AccessToken == "" || token.Type != "Bearer" || token.Resource != oauthTestOrigin+"/mcp" {
+	if err := json.Unmarshal(tokenResponse.Body.Bytes(), &token); err != nil || token.AccessToken == "" || token.RefreshToken == "" || token.Type != "Bearer" || token.Resource != oauthTestOrigin+"/mcp" {
 		t.Fatal("invalid token response")
 	}
 	if replay := exchangeOAuthCode(t, e, code, registration.ClientID, verifier); replay.Code != http.StatusBadRequest {
@@ -187,6 +188,22 @@ func TestOAuthChatGPTFlowProtectsPublicMCP(t *testing.T) {
 	if response := oauthMCPRequest(t, e, token.AccessToken); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "dashboard_add_box") {
 		t.Fatalf("valid OAuth token rejected: %d %s", response.Code, response.Body.String())
 	}
+	refreshValues := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {token.RefreshToken}, "client_id": {registration.ClientID}, "resource": {oauthTestOrigin + "/mcp"}}
+	refreshed := oauthFormRequest(t, e, http.MethodPost, "/oauth/token", refreshValues, nil)
+	var refreshedToken struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := json.Unmarshal(refreshed.Body.Bytes(), &refreshedToken); err != nil || refreshedToken.AccessToken == "" || refreshedToken.RefreshToken == "" {
+		t.Fatalf("refresh failed: %d %s", refreshed.Code, refreshed.Body.String())
+	}
+	if replay := oauthFormRequest(t, e, http.MethodPost, "/oauth/token", refreshValues, nil); replay.Code != http.StatusBadRequest {
+		t.Fatalf("refresh token replay accepted: %d", replay.Code)
+	}
+	if response := oauthMCPRequest(t, e, refreshedToken.AccessToken); response.Code != http.StatusOK {
+		t.Fatalf("refreshed access token rejected: %d", response.Code)
+	}
+	token.AccessToken = refreshedToken.AccessToken
 	e.oauth.mu.Lock()
 	e.oauth.tokens["other-resource"] = oauthAccessToken{ClientID: registration.ClientID, Resource: "https://other.example/mcp", ExpiresAt: time.Now().Add(time.Hour)}
 	e.oauth.mu.Unlock()

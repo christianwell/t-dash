@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -39,13 +40,14 @@ type oauthAccessToken struct {
 }
 
 type oauthService struct {
-	origin   string
-	resource string
-	path     string
-	mu       sync.Mutex
-	clients  map[string]oauthClient
-	codes    map[string]oauthAuthorizationCode
-	tokens   map[string]oauthAccessToken
+	origin        string
+	resource      string
+	path          string
+	mu            sync.Mutex
+	clients       map[string]oauthClient
+	codes         map[string]oauthAuthorizationCode
+	tokens        map[string]oauthAccessToken
+	refreshTokens map[string]oauthAccessToken
 }
 
 func newOAuthService(layoutPath, origin string) (*oauthService, error) {
@@ -53,7 +55,7 @@ func newOAuthService(layoutPath, origin string) (*oauthService, error) {
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return nil, errors.New("public-url skal være en HTTPS-adresse uden sti eller forespørgsel")
 	}
-	s := &oauthService{origin: origin, resource: origin + "/mcp", path: layoutPath + ".oauth-clients.json", clients: map[string]oauthClient{}, codes: map[string]oauthAuthorizationCode{}, tokens: map[string]oauthAccessToken{}}
+	s := &oauthService{origin: origin, resource: origin + "/mcp", path: layoutPath + ".oauth-clients.json", clients: map[string]oauthClient{}, codes: map[string]oauthAuthorizationCode{}, tokens: map[string]oauthAccessToken{}, refreshTokens: map[string]oauthAccessToken{}}
 	data, err := os.ReadFile(s.path)
 	if os.IsNotExist(err) {
 		return s, nil
@@ -95,6 +97,11 @@ func (s *oauthService) pruneLocked(now time.Time) {
 	for token, access := range s.tokens {
 		if now.After(access.ExpiresAt) {
 			delete(s.tokens, token)
+		}
+	}
+	for token, refresh := range s.refreshTokens {
+		if now.After(refresh.ExpiresAt) {
+			delete(s.refreshTokens, token)
 		}
 	}
 }
@@ -140,7 +147,7 @@ func (s *oauthService) serveMetadata(w http.ResponseWriter, r *http.Request, aut
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issuer": s.origin, "authorization_endpoint": s.origin + "/oauth/authorize", "token_endpoint": s.origin + "/oauth/token",
 		"registration_endpoint": s.origin + "/oauth/register", "authorization_response_iss_parameter_supported": true,
-		"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code"},
+		"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"},
 		"token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"},
 		"scopes_supported": []string{oauthScope}, "client_id_metadata_document_supported": false,
 	})
@@ -165,6 +172,11 @@ func decodeOAuthRegistration(r *http.Request, input any) error {
 	return json.Unmarshal(data, input)
 }
 
+func oauthRegistrationError(w http.ResponseWriter, code, reason string) {
+	log.Printf("OAuth client registration rejected: %s", reason)
+	writeJSON(w, http.StatusBadRequest, map[string]string{"error": code, "error_description": reason})
+}
+
 func (s *oauthService) register(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -178,28 +190,28 @@ func (s *oauthService) register(w http.ResponseWriter, r *http.Request) {
 		ResponseTypes []string `json:"response_types"`
 	}
 	if err := decodeOAuthRegistration(r, &input); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_client_metadata"})
+		oauthRegistrationError(w, "invalid_client_metadata", "unsupported metadata")
 		return
 	}
 	if input.AuthMethod != "" && input.AuthMethod != "none" || len(input.RedirectURIs) == 0 || len(input.RedirectURIs) > 4 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_client_metadata"})
+		oauthRegistrationError(w, "invalid_client_metadata", "auth method or redirect count: "+input.AuthMethod)
 		return
 	}
 	for _, grant := range input.GrantTypes {
-		if grant != "authorization_code" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_client_metadata"})
+		if grant != "authorization_code" && grant != "refresh_token" {
+			oauthRegistrationError(w, "invalid_client_metadata", "unsupported grant: "+grant)
 			return
 		}
 	}
 	for _, response := range input.ResponseTypes {
 		if response != "code" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_client_metadata"})
+			oauthRegistrationError(w, "invalid_client_metadata", "unsupported metadata")
 			return
 		}
 	}
 	for _, redirect := range input.RedirectURIs {
 		if !validChatGPTRedirect(redirect) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_redirect_uri"})
+			oauthRegistrationError(w, "invalid_redirect_uri", "redirect not allowed: "+redirect)
 			return
 		}
 	}
@@ -207,7 +219,7 @@ func (s *oauthService) register(w http.ResponseWriter, r *http.Request) {
 		input.Name = "ChatGPT"
 	}
 	if len(input.Name) > 100 || strings.ContainsAny(input.Name, "\r\n\x00") {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_client_metadata"})
+		oauthRegistrationError(w, "invalid_client_metadata", "unsupported metadata")
 		return
 	}
 	s.mu.Lock()
@@ -234,13 +246,14 @@ func (s *oauthService) register(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 		return
 	}
+	log.Printf("OAuth client registered for ChatGPT")
 	writeJSON(w, http.StatusCreated, oauthRegistrationResponse(client))
 }
 
 func oauthRegistrationResponse(client oauthClient) map[string]any {
 	return map[string]any{
 		"client_id": client.ID, "client_name": client.Name, "redirect_uris": client.RedirectURIs,
-		"grant_types": []string{"authorization_code"}, "response_types": []string{"code"}, "token_endpoint_auth_method": "none",
+		"grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"}, "token_endpoint_auth_method": "none",
 	}
 }
 
@@ -338,6 +351,41 @@ func (s *oauthService) redirectAuthorization(w http.ResponseWriter, r *http.Requ
 	http.Redirect(w, r, input.RedirectURI+separator+values.Encode(), http.StatusSeeOther)
 }
 
+func (s *oauthService) writeTokenPair(w http.ResponseWriter, clientID, resource string) {
+	access, err := randomCode()
+	if err != nil {
+		oauthTokenError(w, http.StatusInternalServerError, "server_error")
+		return
+	}
+	refresh, err := randomCode()
+	if err != nil {
+		oauthTokenError(w, http.StatusInternalServerError, "server_error")
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	s.pruneLocked(now)
+	s.tokens[oauthTokenHash(access)] = oauthAccessToken{ClientID: clientID, Resource: resource, ExpiresAt: now.Add(8 * time.Hour)}
+	s.refreshTokens[oauthTokenHash(refresh)] = oauthAccessToken{ClientID: clientID, Resource: resource, ExpiresAt: now.Add(30 * 24 * time.Hour)}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 28800, "scope": oauthScope, "resource": resource})
+}
+
+func (s *oauthService) refresh(w http.ResponseWriter, r *http.Request) {
+	clientID, token, resource := r.PostForm.Get("client_id"), r.PostForm.Get("refresh_token"), r.PostForm.Get("resource")
+	s.mu.Lock()
+	grant, found := s.refreshTokens[oauthTokenHash(token)]
+	if found {
+		delete(s.refreshTokens, oauthTokenHash(token))
+	}
+	s.mu.Unlock()
+	if !found || grant.ClientID != clientID || grant.Resource != resource || resource != s.resource || time.Now().After(grant.ExpiresAt) {
+		oauthTokenError(w, http.StatusBadRequest, "invalid_grant")
+		return
+	}
+	s.writeTokenPair(w, clientID, resource)
+}
+
 func (s *oauthService) token(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -350,6 +398,10 @@ func (s *oauthService) token(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16384)
 	if err := r.ParseForm(); err != nil {
 		oauthTokenError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if r.PostForm.Get("grant_type") == "refresh_token" {
+		s.refresh(w, r)
 		return
 	}
 	if r.PostForm.Get("grant_type") != "authorization_code" {
@@ -370,16 +422,7 @@ func (s *oauthService) token(w http.ResponseWriter, r *http.Request) {
 		oauthTokenError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	}
-	access, err := randomCode()
-	if err != nil {
-		oauthTokenError(w, http.StatusInternalServerError, "server_error")
-		return
-	}
-	s.mu.Lock()
-	s.pruneLocked(time.Now())
-	s.tokens[oauthTokenHash(access)] = oauthAccessToken{ClientID: clientID, Resource: resource, ExpiresAt: time.Now().Add(8 * time.Hour)}
-	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": 28800, "scope": oauthScope, "resource": resource})
+	s.writeTokenPair(w, clientID, resource)
 }
 
 func oauthTokenError(w http.ResponseWriter, status int, code string) {
