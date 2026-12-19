@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id)
-const names = { clock: 'Ur og dato', weather: 'Vejret', agenda: 'Aftaler', tasks: 'Opgaver', note: 'Noter', music: 'Musik', activity: 'Aktivitet', spending: 'AI-forbrug', system: 'System' }
+const names = { clock: 'Ur og dato', weather: 'Vejret', agenda: 'Aftaler', tasks: 'Opgaver', note: 'Noter', music: 'Musik', activity: 'Projekter', spending: 'AI-forbrug', system: 'System' }
 const symbols = { clock: '◷', weather: '☀', agenda: '▦', tasks: '✓', note: '≡', music: '♫', activity: '⌁', spending: '◈', system: '◉' }
 const defaults = {
   clock: ['Automatisk hilsen'], weather: ['6°', 'Eksempelby · skyet'],
@@ -10,6 +10,9 @@ const defaults = {
 const rowTop = [48, 432, 820], rowEnd = [405, 795, 994]
 let layout, saved, revision, selected, previewUrl, previewTimer, previewSequence = 0, messageTimer, weatherStatusToken
 let spotifyConnected = false, spotifyStatusToken, calendarConnected = false, calendarStatusToken, htmlLogin = false
+const integrationStatusTokens = { github: '', hackatime: '', 'ai-usage': '' }
+const undoStack = [], redoStack = []
+let historyGroup = null
 
 async function request(path, method = 'GET', body) {
   const res = await fetch(path, { method, credentials: 'same-origin', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -33,9 +36,30 @@ function notice(text, error = false) {
 }
 
 function clone(value) { return JSON.parse(JSON.stringify(value)) }
-function chosen() { return layout.widgets.find((item) => item.id === selected) }
+function chosen() { return layout?.widgets.find((item) => item.id === selected) }
 function isDirty() { return JSON.stringify(layout) !== JSON.stringify(saved) }
 function syncSave() { $('save').disabled = !isDirty(); $('save-bottom').disabled = !isDirty() }
+function syncHistory() { $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length }
+
+function remember(group = null) {
+  if (group === null || group !== historyGroup) {
+    undoStack.push({ layout: clone(layout), selected })
+    if (undoStack.length > 50) undoStack.shift()
+  }
+  redoStack.length = 0
+  historyGroup = group
+  syncHistory()
+}
+
+function restore(source, destination) {
+  if (!source.length) return
+  destination.push({ layout: clone(layout), selected })
+  const previous = source.pop()
+  layout = previous.layout
+  selected = previous.selected
+  historyGroup = null
+  syncHistory(); syncSave(); renderList(); renderHotspots(); showDetails(); schedulePreview()
+}
 
 function check(candidate) {
   let clocks = 0
@@ -55,11 +79,13 @@ function check(candidate) {
   return clocks === 1 ? '' : 'Skærmen skal have ét ur.'
 }
 
-function change(mutator, keepFields = false) {
+function change(mutator, keepFields = false, group = null) {
   const next = clone(layout)
   mutator(next)
   const issue = check(next)
   if (issue) { notice(issue, true); if (!keepFields) showDetails(); return false }
+  if (JSON.stringify(next) === JSON.stringify(layout)) return true
+  remember(group)
   layout = next
   syncSave()
   renderList()
@@ -128,7 +154,7 @@ function renderList() {
   }
 }
 
-function select(id) { selected = id; renderList(); renderHotspots(); showDetails(); refreshWeatherStatus() }
+function select(id) { historyGroup = null; selected = id; renderList(); renderHotspots(); showDetails(); refreshWeatherStatus() }
 
 async function refreshSpotifyStatus() {
   if (chosen()?.type !== 'music') return
@@ -213,6 +239,64 @@ $('calendar-disconnect').addEventListener('click', async () => {
 })
 setInterval(refreshCalendarStatus, 20000)
 
+const integrations = {
+  github: { widget: 'activity', label: 'GitHub', disconnected: 'Indsæt en klassisk GitHub-token med notifications-adgang.' },
+  hackatime: { widget: 'activity', label: 'Hackatime', disconnected: 'Indsæt API-nøglen fra dine Hackatime-indstillinger.' },
+  'ai-usage': { widget: 'spending', label: 'AI Gateway', disconnected: 'Indsæt en standard AI Gateway API-nøgle.' }
+}
+
+function integrationLiveText(kind, data) {
+  if (kind === 'github') return `${data.mentions?.length || 0}${data.truncated ? '+' : ''} uleste Hack Club-mentions · live`
+  if (kind === 'hackatime') return data.active ? `${data.reading?.project || 'Projekt'} · kodning nu` : 'Hackatime er forbundet · live'
+  return data.reading?.hasTokenPass ? 'Token Pass og Gateway-saldo · live' : 'AI Gateway-saldo · live · intet Token Pass'
+}
+
+async function refreshIntegrationStatus(kind) {
+  const definition = integrations[kind]
+  if (chosen()?.type !== definition.widget) return
+  try {
+    const res = await request(`/api/${kind}`)
+    const payload = await res.json()
+    if (chosen()?.type !== definition.widget) return
+    const data = payload.data || {}
+    const labels = {
+      live: integrationLiveText(kind, data),
+      stale: `${definition.label} · seneste data er gemt, men opdateringen mislykkedes`,
+      offline: `${definition.label} er offline · prøver igen`,
+      loading: `Henter fra ${definition.label} …`,
+      reauthorize: `${definition.label} skal forbindes igen med en gyldig nøgle`,
+      disconnected: definition.disconnected
+    }
+    $(`${kind}-status`).textContent = labels[data.status] || `${definition.label} afventer`
+    $(`${kind}-disconnect`).hidden = !payload.configured
+    const token = JSON.stringify(data)
+    if (integrationStatusTokens[kind] !== token) { integrationStatusTokens[kind] = token; schedulePreview() }
+  } catch { $(`${kind}-status`).textContent = `${definition.label}-status kunne ikke hentes.` }
+}
+
+for (const [kind, definition] of Object.entries(integrations)) {
+  $(`${kind}-connect`).addEventListener('click', async () => {
+    const token = $(`${kind}-token`).value.trim()
+    if (token.length < 8) { notice('Indsæt først en gyldig nøgle.', true); return }
+    $(`${kind}-connect`).disabled = true
+    $(`${kind}-status`).textContent = `Kontrollerer ${definition.label} …`
+    try {
+      await request(`/api/${kind}`, 'PUT', { token })
+      $(`${kind}-token`).value = ''
+      await refreshIntegrationStatus(kind)
+      notice(`${definition.label} er forbundet. Nøglen er gemt privat på skærmen.`)
+    } catch (error) { $(`${kind}-status`).textContent = error.message }
+    finally { $(`${kind}-connect`).disabled = false }
+  })
+  $(`${kind}-token`).addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); $(`${kind}-connect`).click() } })
+  $(`${kind}-disconnect`).addEventListener('click', async () => {
+    if (!confirm(`Afbryd ${definition.label} og slet den private nøgle og gemte data?`)) return
+    try { await request(`/api/${kind}`, 'DELETE'); await refreshIntegrationStatus(kind) }
+    catch (error) { notice(error.message, true) }
+  })
+  setInterval(() => refreshIntegrationStatus(kind), 15000)
+}
+
 function options(id, from, to, current, label) {
   const el = $(id)
   el.replaceChildren()
@@ -241,14 +325,18 @@ function showDetails() {
   $('calendar-settings').hidden = w.type !== 'agenda'
   $('weather-settings').hidden = w.type !== 'weather'
   $('spotify-settings').hidden = w.type !== 'music'
+  $('activity-settings').hidden = w.type !== 'activity'
+  $('usage-settings').hidden = w.type !== 'spending'
   $('system-settings').hidden = w.type !== 'system'
   if (w.type === 'agenda') refreshCalendarStatus()
   if (w.type === 'music') refreshSpotifyStatus()
+  if (w.type === 'activity') { refreshIntegrationStatus('github'); refreshIntegrationStatus('hackatime') }
+  if (w.type === 'spending') refreshIntegrationStatus('ai-usage')
   $('weather-demo').hidden = !w.weather
   $('weather-query').value = w.weather?.name || ''
   $('weather-results').replaceChildren()
   $('weather-status').textContent = w.weather ? 'Vejrdata opdateres efter du gemmer stedet.' : 'Eksempeldata vises, indtil du vælger og gemmer et sted.'
-  lines.hidden = w.type === 'system' || w.type === 'agenda' && calendarConnected || w.type === 'weather' && !!w.weather || w.type === 'music' && spotifyConnected
+  lines.hidden = ['system', 'activity', 'spending'].includes(w.type) || w.type === 'agenda' && calendarConnected || w.type === 'weather' && !!w.weather || w.type === 'music' && spotifyConnected
   const lineCount = ['note', 'tasks'].includes(w.type) ? 5 : defaults[w.type].length
   for (let index = 0; index < lineCount; index++) {
     const fallback = defaults[w.type][index] || ''
@@ -263,7 +351,8 @@ function showDetails() {
       const active = draft.widgets.find((item) => item.id === selected)
       active.lines ||= []
       active.lines[index] = input.value
-    }, true))
+    }, true, input.id))
+    input.addEventListener('blur', () => { historyGroup = null })
     lines.append(label, input)
   }
   options('position-x', 0, 11, w.x, (n) => n + 1)
@@ -295,6 +384,7 @@ async function load() {
     const res = await request('/api/layout')
     const data = await res.json()
     layout = data.layout; saved = clone(layout); revision = data.revision
+    undoStack.length = 0; redoStack.length = 0; historyGroup = null; syncHistory()
     htmlLogin = !!data.htmlLogin
     $('logout').hidden = !htmlLogin
     $('pairing').hidden = true; $('app').hidden = false
@@ -302,6 +392,7 @@ async function load() {
     syncSave()
     renderList(); renderHotspots(); showDetails(); schedulePreview()
     refreshWeatherStatus()
+    loadTVStatus()
     checkUpdate()
   } catch (error) {
     if (error.status === 401 && (htmlLogin || error.htmlLogin)) { window.location.assign('/login') }
@@ -366,6 +457,67 @@ $('weather-query').addEventListener('keydown', (event) => { if (event.key === 'E
 $('weather-demo').addEventListener('click', () => change((draft) => { delete draft.widgets.find((w) => w.id === selected).weather }))
 setInterval(refreshWeatherStatus, 20000)
 
+let tvState, tvFormDirty = false
+const tvControlIDs = ['tv-enabled', 'tv-on-time', 'tv-off-time', 'tv-keep-awake', 'tv-save', 'tv-pause', 'tv-power-on', 'tv-power-off']
+for (const id of ['tv-enabled', 'tv-on-time', 'tv-off-time', 'tv-keep-awake']) $(id).addEventListener('input', () => { tvFormDirty = true })
+
+function applyTVStatus(data) {
+  tvState = data
+  if (!tvFormDirty) {
+    $('tv-enabled').checked = !!data.schedule?.enabled
+    $('tv-on-time').value = data.schedule?.onTime || '07:00'
+    $('tv-off-time').value = data.schedule?.offTime || '23:00'
+    $('tv-keep-awake').checked = data.schedule?.keepAwake !== false
+  }
+  for (const id of tvControlIDs) $(id).disabled = !data.supported
+  $('tv-pause').textContent = data.paused ? 'Fortsæt automatik' : 'Pause i 12 timer'
+  const power = { on: 'TV: tændt', standby: 'TV: standby', transition: 'TV: skifter tilstand', unknown: 'TV: status ukendt' }[data.power] || 'TV: status ukendt'
+  const details = [power]
+  if (!data.supported) details.push('CEC er ikke konfigureret på denne enhed')
+  else if (data.paused) details.push(`Automatik pauset til ${new Date(data.schedule.pausedUntil).toLocaleString('da-DK', { timeZone: 'Europe/Copenhagen', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`)
+  else if (data.schedule?.enabled && data.nextActionAt) details.push(`${data.nextAction === 'on' ? 'Tænder' : 'Slukker'} ${new Date(data.nextActionAt).toLocaleString('da-DK', { timeZone: 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', minute: '2-digit' })}`)
+  else details.push('Automatik er slået fra')
+  if (data.lastError) details.push(data.lastError)
+  $('tv-status').textContent = details.join(' · ')
+}
+
+async function loadTVStatus() {
+  try {
+    const res = await request('/api/tv')
+    applyTVStatus(await res.json())
+  } catch { $('tv-status').textContent = 'TV-status kunne ikke hentes.' }
+}
+
+$('tv-save').addEventListener('click', async () => {
+  const onTime = $('tv-on-time').value, offTime = $('tv-off-time').value
+  if (!onTime || !offTime || onTime === offTime) { notice('Vælg to forskellige klokkeslæt.', true); return }
+  $('tv-save').disabled = true
+  try {
+    const res = await request('/api/tv', 'PUT', { enabled: $('tv-enabled').checked, onTime, offTime, keepAwake: $('tv-keep-awake').checked })
+    tvFormDirty = false
+    applyTVStatus(await res.json())
+    notice('TV-planen er gemt. Ændringer udføres inden for 30 sekunder.')
+  } catch (error) { $('tv-status').textContent = error.message }
+  finally { $('tv-save').disabled = !tvState?.supported }
+})
+
+async function tvAction(action) {
+  if (action === 'off' && !confirm('Sluk TV’et nu? Automatikken pauses i 12 timer, så den ikke tænder det igen med det samme.')) return
+  if (action === 'on' && !confirm('Tænd TV’et og vælg Pi’ens HDMI-kilde? Automatikken pauses i 12 timer.')) return
+  const button = action === 'on' ? $('tv-power-on') : action === 'off' ? $('tv-power-off') : $('tv-pause')
+  button.disabled = true
+  try {
+    const res = await request('/api/tv', 'POST', { action })
+    applyTVStatus(await res.json())
+    notice(action === 'resume' ? 'TV-automatikken er aktiv igen.' : action === 'pause' ? 'TV-automatikken er pauset i 12 timer.' : 'TV-kommandoen er sendt. Automatikken er pauset i 12 timer.')
+  } catch (error) { $('tv-status').textContent = error.message }
+  finally { button.disabled = !tvState?.supported }
+}
+$('tv-power-on').addEventListener('click', () => tvAction('on'))
+$('tv-power-off').addEventListener('click', () => tvAction('off'))
+$('tv-pause').addEventListener('click', () => tvAction(tvState?.paused ? 'resume' : 'pause'))
+setInterval(loadTVStatus, 15000)
+
 async function checkUpdate() {
   $('update-check').disabled = true
   $('update-install').hidden = true
@@ -402,9 +554,13 @@ $('update-install').addEventListener('click', async () => {
 for (const key of ['x', 'y', 'w', 'h']) $('position-' + key).addEventListener('change', (event) => {
   change((draft) => { draft.widgets.find((item) => item.id === selected)[key] = Number(event.target.value) })
 })
-$('title').addEventListener('input', (event) => change((draft) => { draft.widgets.find((w) => w.id === selected).title = event.target.value }, true))
-$('accent').addEventListener('input', (event) => change((draft) => { draft.widgets.find((w) => w.id === selected).accent = event.target.value }, true))
+$('title').addEventListener('input', (event) => change((draft) => { draft.widgets.find((w) => w.id === selected).title = event.target.value }, true, 'title'))
+$('title').addEventListener('blur', () => { historyGroup = null })
+$('accent').addEventListener('input', (event) => change((draft) => { draft.widgets.find((w) => w.id === selected).accent = event.target.value }, true, 'accent'))
+$('accent').addEventListener('change', () => { historyGroup = null })
 for (const swatch of document.querySelectorAll('.swatches button')) swatch.addEventListener('click', () => change((draft) => { draft.widgets.find((w) => w.id === selected).accent = swatch.dataset.color }))
+$('undo').addEventListener('click', () => restore(undoStack, redoStack))
+$('redo').addEventListener('click', () => restore(redoStack, undoStack))
 $('remove').addEventListener('click', () => {
   const w = chosen()
   if (w?.type === 'clock') return
@@ -417,7 +573,7 @@ $('add').addEventListener('click', () => {
   for (const y of rows) for (let x = 0; x <= 8; x++) {
     const widget = { id: `${type}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, type, x, y, w: 4, h: 1, accent: '#93efbc' }
     const next = clone(layout); next.widgets.push(widget)
-    if (!check(next)) { layout = next; selected = widget.id; syncSave(); renderList(); renderHotspots(); showDetails(); schedulePreview(); return }
+    if (!check(next)) { remember(); layout = next; selected = widget.id; syncSave(); renderList(); renderHotspots(); showDetails(); schedulePreview(); return }
   }
   notice('Der er ikke plads. Fjern eller gør en anden boks smallere først.', true)
 })
@@ -428,6 +584,7 @@ $('save').addEventListener('click', async () => {
     const res = await request('/api/layout', 'PUT', { layout: submitted, revision })
     const data = await res.json()
     revision = data.revision; saved = submitted
+    historyGroup = null
     syncSave()
     refreshWeatherStatus()
     notice('Gemt. TV-skærmen opdateres om et øjeblik.')
@@ -439,7 +596,9 @@ $('reset').addEventListener('click', async () => {
   if (!confirm('Gendan standardlayoutet? Det gemmes først på TV’et, når du trykker Gem.')) return
   try {
     const res = await request('/api/default')
-    layout = await res.json(); selected = layout.widgets.find((w) => w.type !== 'clock')?.id
+    const next = await res.json()
+    if (JSON.stringify(next) !== JSON.stringify(layout)) remember()
+    layout = next; selected = layout.widgets.find((w) => w.type !== 'clock')?.id
     syncSave(); renderList(); renderHotspots(); showDetails(); schedulePreview()
   } catch (error) { notice(error.message, true) }
 })

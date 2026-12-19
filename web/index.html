@@ -40,7 +40,7 @@
         <div class="section-heading"><div><span class="eyebrow">01 / DET DU SER</span><h2 id="preview-heading">Skærmvisning <span class="pill">16:9</span></h2></div><span id="preview-state" class="hint">Live forhåndsvisning</span></div>
         <div id="screen" class="screen"><img id="preview" alt="Forhåndsvisning af TV-skærmen" draggable="false"><div id="hotspots" class="hotspots" aria-label="Vælg en boks på skærmen"></div></div>
         <p class="preview-tip">Tryk på en boks for at redigere den. Træk for at flytte, eller brug felterne nedenfor. Ændringer vises først på TV’et, når du gemmer.</p>
-        <div class="actions"><button id="reload" class="subtle" type="button">Fortryd ændringer</button><button id="export" class="subtle" type="button">Eksportér JSON ↗</button><button id="reset" class="subtle danger-text" type="button">Nulstil layout</button></div>
+        <div class="actions"><button id="undo" class="subtle" type="button" disabled>Fortryd trin</button><button id="redo" class="subtle" type="button" disabled>Gendan trin</button><button id="reload" class="subtle" type="button">Kassér kladde</button><button id="export" class="subtle" type="button">Eksportér JSON ↗</button><button id="reset" class="subtle danger-text" type="button">Nulstil layout</button></div>
       </section>
 
       <aside class="inspector" aria-label="Rediger bokse">
@@ -77,6 +77,25 @@
             <button id="spotify-disconnect" class="subtle" type="button" hidden>Afbryd Spotify</button>
             <p class="weather-credit">Forbind fra en computer via 127.0.0.1. Musik hentes direkte af Pi’en; adgang gemmes privat, ikke i layoutet.</p>
           </div>
+          <div id="activity-settings" class="weather-settings" hidden>
+            <label for="github-token">GitHub-token til Hack Club-mentions</label>
+            <div class="location-search"><input id="github-token" type="password" maxlength="512" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Klassisk token med notifications-adgang"><button id="github-connect" type="button">Forbind</button></div>
+            <p id="github-status" class="weather-status" role="status"></p>
+            <button id="github-disconnect" class="subtle" type="button" hidden>Afbryd GitHub</button>
+            <p class="weather-credit">Brug en <a href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">klassisk GitHub-token</a> med notifications-scope. Kun uleste mentions fra Hack Club gemmes privat.</p>
+            <label for="hackatime-token">Hackatime API-nøgle</label>
+            <div class="location-search"><input id="hackatime-token" type="password" maxlength="512" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Fra Hackatime-indstillinger"><button id="hackatime-connect" type="button">Forbind</button></div>
+            <p id="hackatime-status" class="weather-status" role="status"></p>
+            <button id="hackatime-disconnect" class="subtle" type="button" hidden>Afbryd Hackatime</button>
+            <p class="weather-credit">Find nøglen under <a href="https://hackatime.hackclub.com/my/settings" target="_blank" rel="noopener noreferrer">Hackatime-indstillinger</a>. Den bruges kun til dagens kodetid og seneste projekt.</p>
+          </div>
+          <div id="usage-settings" class="weather-settings" hidden>
+            <label for="ai-usage-token">AI Gateway API-nøgle</label>
+            <div class="location-search"><input id="ai-usage-token" type="password" maxlength="512" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Standard AI Gateway-nøgle"><button id="ai-usage-connect" type="button">Forbind</button></div>
+            <p id="ai-usage-status" class="weather-status" role="status"></p>
+            <button id="ai-usage-disconnect" class="subtle" type="button" hidden>Afbryd AI Gateway</button>
+            <p class="weather-credit">Brug en standard AI Gateway-nøgle, ikke en Token Pass-begrænset nøgle. DashboardOS læser kun Token Pass-saldo, nulstillingstid og Gateway-saldo via <a href="https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api#check-credit-balance" target="_blank" rel="noopener noreferrer">credits API’et</a>.</p>
+          </div>
           <div id="system-settings" class="weather-settings" hidden>
             <p class="weather-status">Systemboksen viser live temperatur, hukommelse, belastning og oppetid fra selve Pi’en. Der er ingen demotekst at redigere.</p>
           </div>
@@ -86,7 +105,16 @@
           <div class="swatches"><button type="button" data-color="#93efbc" aria-label="Mint" title="Mint"></button><button type="button" data-color="#8da6f4" aria-label="Blå" title="Blå"></button><button type="button" data-color="#e3a986" aria-label="Varm" title="Varm"></button></div>
           <button id="remove" class="remove" type="button">Fjern denne boks <span aria-hidden="true">×</span></button>
         </div>
-        <div class="add-row"><div><span class="eyebrow">MERE PÅ SKÆRMEN</span><h3>Tilføj en boks</h3></div><div class="add-controls"><select id="add-type" aria-label="Type boks"><option value="agenda">Aftaler</option><option value="tasks">Opgaver</option><option value="note">Noter</option><option value="music">Musik</option><option value="activity">Aktivitet</option><option value="spending">AI-forbrug</option><option value="system">System</option><option value="weather">Vejr</option></select><button id="add" type="button" aria-label="Tilføj boks">+</button></div></div>
+        <div class="add-row"><div><span class="eyebrow">MERE PÅ SKÆRMEN</span><h3>Tilføj en boks</h3></div><div class="add-controls"><select id="add-type" aria-label="Type boks"><option value="agenda">Aftaler</option><option value="tasks">Opgaver</option><option value="note">Noter</option><option value="music">Musik</option><option value="activity">Projekter</option><option value="spending">AI-forbrug</option><option value="system">System</option><option value="weather">Vejr</option></select><button id="add" type="button" aria-label="Tilføj boks">+</button></div></div>
+        <div class="tv-row">
+          <div><span class="eyebrow">TV / HDMI-CEC</span><h3>Tænd, sluk og hold vågen</h3><p id="tv-status" class="weather-status" role="status">Henter TV-status …</p></div>
+          <label class="toggle-row" for="tv-enabled"><input id="tv-enabled" type="checkbox"><span>Brug daglig tænd/sluk-plan</span></label>
+          <div class="tv-times"><div><label for="tv-on-time">Tænd kl.</label><input id="tv-on-time" type="time" value="07:00" required></div><div><label for="tv-off-time">Sluk kl.</label><input id="tv-off-time" type="time" value="23:00" required></div></div>
+          <label class="toggle-row" for="tv-keep-awake"><input id="tv-keep-awake" type="checkbox" checked><span>Hold vågen i tændt-perioden</span></label>
+          <p class="weather-credit">Hold vågen tænder TV’et igen efter uventet standby. Den kan ikke nulstille Sonys interne sleep timer direkte. Automatisk tænd kræver at TV’et understøtter CEC Image View On i standby.</p>
+          <div class="actions"><button id="tv-save" class="primary" type="button">Gem TV-plan</button><button id="tv-pause" class="subtle" type="button">Pause i 12 timer</button></div>
+          <div class="actions"><button id="tv-power-on" class="subtle" type="button">Tænd nu</button><button id="tv-power-off" class="subtle danger-text" type="button">Sluk nu</button></div>
+        </div>
         <div class="update-row"><div><span class="eyebrow">SOFTWARE</span><h3>Opdater DashboardOS</h3><p id="update-status" role="status">Tjek om der er en nyere signeret udgave.</p><a href="https://github.com/christianwell/t-dash/releases" target="_blank" rel="noopener noreferrer">Se udgivelser ↗</a></div><div class="update-actions"><button id="update-check" class="subtle" type="button">Tjek nu</button><button id="update-install" class="primary" type="button" hidden>Installer opdatering</button></div></div>
       </aside>
     </main>

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -33,6 +34,10 @@ type editor struct {
 	spotify   *spotifyService
 	calendar  *calendarService
 	system    *systemService
+	github    *gitHubService
+	hackatime *hackatimeService
+	usage     *aiUsageService
+	tv        *tvService
 	updates   *updater
 	login     *loginService
 	oauth     *oauthService
@@ -250,6 +255,40 @@ func spotifyRedirect(r *http.Request) (string, bool) {
 		return "", false
 	}
 	return "http://" + r.Host + "/api/spotify/callback", true
+}
+
+type credentialIntegration interface {
+	configured() bool
+	connect(context.Context, string) error
+	disconnect() error
+}
+
+func serveCredentialIntegration(w http.ResponseWriter, r *http.Request, service credentialIntegration, snapshot func() any, name string) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, 200, map[string]any{"configured": service.configured(), "data": snapshot()})
+	case http.MethodPut:
+		var input struct {
+			Token string `json:"token"`
+		}
+		if err := decodeRequest(r, &input); err != nil {
+			apiError(w, 400, err.Error())
+			return
+		}
+		if err := service.connect(r.Context(), input.Token); err != nil {
+			apiError(w, 400, name+" kunne ikke forbindes. Kontrollér nøglen og prøv igen.")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"configured": true, "data": snapshot()})
+	case http.MethodDelete:
+		if err := service.disconnect(); err != nil {
+			apiError(w, 500, name+" kunne ikke afbrydes")
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"disconnected": true})
+	default:
+		http.Error(w, "method not allowed", 405)
+	}
 }
 
 func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -495,6 +534,76 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			http.Error(w, "method not allowed", 405)
 		}
+	case "/api/github":
+		if e.github == nil {
+			http.NotFound(w, r)
+			return
+		}
+		serveCredentialIntegration(w, r, e.github, func() any { return e.github.snapshot() }, "GitHub")
+	case "/api/hackatime":
+		if e.hackatime == nil {
+			http.NotFound(w, r)
+			return
+		}
+		serveCredentialIntegration(w, r, e.hackatime, func() any { return e.hackatime.snapshot() }, "Hackatime")
+	case "/api/ai-usage":
+		if e.usage == nil {
+			http.NotFound(w, r)
+			return
+		}
+		serveCredentialIntegration(w, r, e.usage, func() any { return e.usage.snapshot() }, "AI Gateway")
+	case "/api/tv":
+		if e.tv == nil {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, 200, e.tv.status(time.Now().In(e.location)))
+		case http.MethodPut:
+			var input struct {
+				Enabled   bool   `json:"enabled"`
+				OnTime    string `json:"onTime"`
+				OffTime   string `json:"offTime"`
+				KeepAwake bool   `json:"keepAwake"`
+			}
+			if err := decodeRequest(r, &input); err != nil {
+				apiError(w, 400, err.Error())
+				return
+			}
+			schedule := tvSchedule{Enabled: input.Enabled, OnTime: input.OnTime, OffTime: input.OffTime, KeepAwake: input.KeepAwake}
+			if err := e.tv.updateSchedule(schedule); err != nil {
+				apiError(w, 400, "TV-planen kunne ikke gemmes. Kontrollér tiderne og CEC-forbindelsen.")
+				return
+			}
+			writeJSON(w, 200, e.tv.status(time.Now().In(e.location)))
+		case http.MethodPost:
+			var input struct {
+				Action string `json:"action"`
+			}
+			if err := decodeRequest(r, &input); err != nil {
+				apiError(w, 400, err.Error())
+				return
+			}
+			var err error
+			switch input.Action {
+			case "on", "off":
+				err = e.tv.manual(input.Action)
+			case "pause":
+				err = e.tv.pauseUntil(time.Now().In(e.location).Add(12 * time.Hour))
+			case "resume":
+				err = e.tv.pauseUntil(time.Time{})
+			default:
+				err = errors.New("unknown TV action")
+			}
+			if err != nil {
+				apiError(w, 400, "TV-handlingen kunne ikke udføres. Kontrollér CEC-forbindelsen.")
+				return
+			}
+			writeJSON(w, 200, e.tv.status(time.Now().In(e.location)))
+		default:
+			http.Error(w, "method not allowed", 405)
+		}
 	case "/api/updates":
 		switch r.Method {
 		case http.MethodGet:
@@ -609,7 +718,7 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		e.previewMu.Lock()
 		defer e.previewMu.Unlock()
-		e.preview.renderWithServices(layout, time.Now().In(e.location), e.weather, e.spotify, e.calendar, e.system)
+		e.preview.renderWithServices(layout, time.Now().In(e.location), renderServices{weather: e.weather, spotify: e.spotify, calendar: e.calendar, system: e.system, github: e.github, hackatime: e.hackatime, usage: e.usage})
 		w.Header().Set("Content-Type", "image/png")
 		if err := png.Encode(w, e.preview.img); err != nil {
 			return

@@ -10,6 +10,10 @@ config/*.weather.json
 config/*.spotify.json
 config/*.spotify-client
 config/*.calendar.json
+config/*.github.json
+config/*.hackatime.json
+config/*.ai-usage.json
+config/*.tv.json
 config/*.login
 config/*.oauth-clients.json
 config/.update/

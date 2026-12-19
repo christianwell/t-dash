@@ -132,11 +132,21 @@ func bounds(w Widget) image.Rectangle {
 	return image.Rect(x, rowTop[w.Y], x+w.W*cell+(w.W-1)*gap, rowEnd[w.Y+w.H-1])
 }
 
-func (p *painter) render(layout Layout, now time.Time) {
-	p.renderWithServices(layout, now, nil, nil, nil, nil)
+type renderServices struct {
+	weather   *weatherService
+	spotify   *spotifyService
+	calendar  *calendarService
+	system    *systemService
+	github    *gitHubService
+	hackatime *hackatimeService
+	usage     *aiUsageService
 }
 
-func (p *painter) renderWithServices(layout Layout, now time.Time, service *weatherService, spotify *spotifyService, calendar *calendarService, system *systemService) {
+func (p *painter) render(layout Layout, now time.Time) {
+	p.renderWithServices(layout, now, renderServices{})
+}
+
+func (p *painter) renderWithServices(layout Layout, now time.Time, services renderServices) {
 	p.rect(p.img.Bounds(), background)
 	p.text(64, 1050, 23, false, "DashboardOS · Live data mærkes LIVE · Demodata kan redigeres", muted, 1300)
 	for _, w := range layout.Widgets {
@@ -148,18 +158,18 @@ func (p *painter) renderWithServices(layout Layout, now time.Time, service *weat
 		case "weather":
 			var reading *WeatherReading
 			status := "demo"
-			if service != nil {
-				reading, status = service.state(w.Weather)
+			if services.weather != nil {
+				reading, status = services.weather.state(w.Weather)
 			} else if w.Weather != nil {
 				status = "loading"
 			}
 			p.weather(r, accent, w, reading, status)
 		case "agenda":
 			p.rounded(r, 20, card)
-			if calendar == nil {
+			if services.calendar == nil {
 				p.widget(r, w, accent)
 			} else {
-				events, status := calendar.snapshot(now)
+				events, status := services.calendar.snapshot(now)
 				p.agenda(r, w, accent, events, status, now)
 			}
 		case "music":
@@ -170,18 +180,36 @@ func (p *painter) renderWithServices(layout Layout, now time.Time, service *weat
 			p.rounded(r, radius, card)
 			var track *spotifyTrack
 			status := "disconnected"
-			if spotify != nil {
-				track, status = spotify.snapshot()
+			if services.spotify != nil {
+				track, status = services.spotify.snapshot()
 			}
 			p.music(r, w, accent, track, status)
 		case "system":
 			p.rounded(r, 20, card)
-			if system == nil {
+			if services.system == nil {
 				p.widget(r, w, accent)
 			} else {
-				reading, status := system.snapshot()
+				reading, status := services.system.snapshot()
 				p.system(r, w, accent, reading, status)
 			}
+		case "activity":
+			p.rounded(r, 20, card)
+			github := gitHubSnapshot{Status: "disconnected"}
+			hackatime := hackatimeSnapshot{Status: "disconnected"}
+			if services.github != nil {
+				github = services.github.snapshot()
+			}
+			if services.hackatime != nil {
+				hackatime = services.hackatime.snapshot()
+			}
+			p.projects(r, w, accent, github, hackatime, now)
+		case "spending":
+			p.rounded(r, 20, card)
+			usage := aiUsageSnapshot{Status: "disconnected"}
+			if services.usage != nil {
+				usage = services.usage.snapshot()
+			}
+			p.aiUsage(r, w, accent, usage, now)
 		default:
 			p.rounded(r, 20, card)
 			p.widget(r, w, accent)
@@ -231,16 +259,22 @@ func (p *painter) music(r image.Rectangle, w Widget, accent color.RGBA, track *s
 		showProgress := durationMs > 0 && (status == "live" || status == "disconnected")
 		textLimit := r.Max.X - contentX - 30
 		progressX, progressWidth := contentX+400, 282
+		progressY, timeY := 107, 134
 		if showProgress {
 			right := r.Max.X - 30
-			if progressX+progressWidth > right {
-				progressX = right - progressWidth
+			if r.Dx() < 800 {
+				progressX, progressWidth = contentX, right-contentX
+				progressY, timeY = 146, 166
+			} else {
+				if progressX+progressWidth > right {
+					progressX = right - progressWidth
+				}
+				if progressX < contentX+180 {
+					progressX = contentX + 180
+					progressWidth = right - progressX
+				}
+				textLimit = progressX - contentX - 30
 			}
-			if progressX < contentX+180 {
-				progressX = contentX + 180
-				progressWidth = right - progressX
-			}
-			textLimit = progressX - contentX - 30
 		}
 		p.text(contentX, y+92, 34, false, title, white, textLimit)
 		p.text(contentX, y+126, 23, false, artist, muted, textLimit)
@@ -249,9 +283,9 @@ func (p *painter) music(r image.Rectangle, w Widget, accent color.RGBA, track *s
 		}
 
 		progressMs = max(0, min(progressMs, durationMs))
-		p.rounded(image.Rect(progressX, y+107, progressX+progressWidth, y+110), 2, color.RGBA{87, 87, 98, 255})
+		p.rounded(image.Rect(progressX, y+progressY, progressX+progressWidth, y+progressY+3), 2, color.RGBA{87, 87, 98, 255})
 		if elapsedWidth := int(math.Round(float64(progressWidth) * float64(progressMs) / float64(durationMs))); elapsedWidth > 0 {
-			p.rounded(image.Rect(progressX, y+107, progressX+elapsedWidth, y+110), 2, accent)
+			p.rounded(image.Rect(progressX, y+progressY, progressX+elapsedWidth, y+progressY+3), 2, accent)
 		}
 		times := playbackTime(progressMs) + " / " + playbackTime(durationMs)
 		timeWidth := font.MeasureString(p.faces["Regular20"], times).Ceil()
@@ -259,7 +293,7 @@ func (p *painter) music(r image.Rectangle, w Widget, accent color.RGBA, track *s
 		if timeWidth > progressWidth {
 			timeX = progressX
 		}
-		p.text(timeX, y+134, 20, false, times, muted, progressWidth)
+		p.text(timeX, y+timeY, 20, false, times, muted, progressWidth)
 		return
 	}
 	x, y := r.Min.X+38, r.Min.Y
@@ -488,6 +522,157 @@ func (p *painter) system(r image.Rectangle, w Widget, accent color.RGBA, reading
 	p.text(x, y+275, 23, false, reading.Architecture+" · DashboardOS "+reading.Version, muted, limit)
 }
 
+func codingDuration(seconds int64) string {
+	if seconds < 3600 {
+		return fmt.Sprintf("%d min", max(seconds/60, 0))
+	}
+	hours := seconds / 3600
+	minutes := seconds / 60 % 60
+	if minutes == 0 {
+		return fmt.Sprintf("%d t", hours)
+	}
+	return fmt.Sprintf("%d t %d min", hours, minutes)
+}
+
+func projectsLabel(github gitHubSnapshot, hackatime hackatimeSnapshot) string {
+	for _, status := range []string{github.Status, hackatime.Status} {
+		if status == "reauthorize" {
+			return "FORBIND IGEN"
+		}
+	}
+	for _, status := range []string{github.Status, hackatime.Status} {
+		if status == "stale" || status == "offline" {
+			return "FORÆLDET"
+		}
+	}
+	for _, status := range []string{github.Status, hackatime.Status} {
+		if status == "loading" {
+			return "HENTER"
+		}
+	}
+	for _, status := range []string{github.Status, hackatime.Status} {
+		if status == "live" {
+			return "LIVE"
+		}
+	}
+	return ""
+}
+
+func (p *painter) projects(r image.Rectangle, w Widget, accent color.RGBA, github gitHubSnapshot, hackatime hackatimeSnapshot, now time.Time) {
+	title := w.Title
+	if title == "" {
+		title = "PROJEKTER"
+	}
+	if label := projectsLabel(github, hackatime); label != "" {
+		title += " · " + label
+	}
+	primary, secondary := "GitHub + Hackatime", "Forbind dem i editoren"
+	if github.Status != "disconnected" || hackatime.Status != "disconnected" {
+		primary, secondary = "Ingen kodning i dag", "Ingen Hack Club-mentions"
+		if hackatime.Status != "disconnected" {
+			if hackatime.Reading.UpdatedAt.IsZero() {
+				primary = "Henter kodetid …"
+			} else {
+				primary = codingDuration(hackatime.Reading.TodaySeconds) + " i dag"
+				if hackatime.Reading.Project != "" {
+					primary = codingDuration(hackatime.Reading.TodaySeconds) + " · " + hackatime.Reading.Project
+				}
+				if hackatime.Active {
+					primary += " · NU"
+				}
+			}
+		}
+		if len(github.Mentions) > 0 {
+			latest := github.Mentions[0]
+			repository := strings.TrimPrefix(latest.Repository, "hackclub/")
+			mentionCount := fmt.Sprint(len(github.Mentions))
+			if github.Truncated {
+				mentionCount += "+"
+			}
+			secondary = fmt.Sprintf("%s mentions · %s · %s", mentionCount, repository, latest.Title)
+			if hackatime.Status == "disconnected" {
+				primary, secondary = latest.Title, repository+" · "+latest.UpdatedAt.In(now.Location()).Format("15:04")
+			}
+		} else if hackatime.Status == "disconnected" && github.Status != "disconnected" {
+			primary = "Ingen Hack Club-mentions"
+			secondary = "Du er helt opdateret"
+		}
+	}
+	x, y, limit := r.Min.X+30, r.Min.Y+24, r.Dx()-60
+	p.text(x, y+22, 20, false, strings.ToUpper(title), accent, limit)
+	if r.Dy() <= 200 {
+		p.text(x, y+74, 34, false, primary, white, limit)
+		p.text(x, y+116, 23, false, secondary, muted, limit)
+		return
+	}
+	p.text(x, y+126, 52, false, primary, white, limit)
+	p.text(x, y+183, 29, false, secondary, muted, limit)
+	if hackatime.Reading.Editor != "" {
+		p.text(x, y+229, 23, false, hackatime.Reading.Editor, muted, limit)
+	}
+}
+
+func usd(value float64) string {
+	return "$" + strings.Replace(fmt.Sprintf("%.2f", value), ".", ",", 1)
+}
+
+func (p *painter) aiUsage(r image.Rectangle, w Widget, accent color.RGBA, usage aiUsageSnapshot, now time.Time) {
+	title := w.Title
+	if title == "" {
+		title = "AI-FORBRUG"
+	}
+	label := ""
+	switch usage.Status {
+	case "live":
+		label = "LIVE"
+	case "stale":
+		label = "FORÆLDET"
+	case "offline":
+		label = "OFFLINE"
+	case "loading":
+		label = "HENTER"
+	case "reauthorize":
+		label = "FORBIND IGEN"
+	}
+	if label != "" {
+		title += " · " + label
+	}
+	primary, secondary := "Forbind AI Gateway", "Token Pass og saldo vises her"
+	if usage.Status != "disconnected" {
+		primary, secondary = "Henter AI-forbrug …", ""
+		if !usage.Reading.UpdatedAt.IsZero() {
+			reading := usage.Reading
+			primary = "AI Gateway · " + usd(reading.Balance)
+			secondary = "Intet aktivt Token Pass"
+			if reading.HasTokenPass {
+				primary = "Token Pass · saldo ukendt"
+				if reading.TokenPassRemaining != nil {
+					primary = "Token Pass · " + usd(*reading.TokenPassRemaining)
+				}
+				secondary = "Gateway · " + usd(reading.Balance)
+				if !reading.TokenPassResetsAt.IsZero() {
+					secondary = "Nulstilles " + reading.TokenPassResetsAt.In(now.Location()).Format("2/1 kl. 15:04")
+				}
+			}
+		}
+		if usage.Status == "reauthorize" {
+			primary, secondary = "Forbind AI Gateway igen", "Nøglen blev ikke accepteret"
+		}
+	}
+	x, y, limit := r.Min.X+30, r.Min.Y+24, r.Dx()-60
+	p.text(x, y+22, 20, false, strings.ToUpper(title), accent, limit)
+	if r.Dy() <= 200 {
+		p.text(x, y+74, 34, false, primary, white, limit)
+		p.text(x, y+116, 23, false, secondary, muted, limit)
+		return
+	}
+	p.text(x, y+126, 52, false, primary, white, limit)
+	p.text(x, y+183, 29, false, secondary, muted, limit)
+	if !usage.Reading.UpdatedAt.IsZero() {
+		p.text(x, y+229, 23, false, "Samlet forbrug · "+usd(usage.Reading.TotalUsed), muted, limit)
+	}
+}
+
 func (p *painter) widget(r image.Rectangle, w Widget, accent color.RGBA) {
 	x, y, limit := r.Min.X+38, r.Min.Y, r.Dx()-76
 	if r.Dy() <= 200 {
@@ -495,7 +680,7 @@ func (p *painter) widget(r image.Rectangle, w Widget, accent color.RGBA) {
 		return
 	}
 	p.rounded(image.Rect(r.Max.X-52, y+38, r.Max.X-42, y+48), 5, accent)
-	titles := map[string]string{"agenda": "KOMMENDE", "tasks": "OPGAVER", "note": "NOTER", "activity": "GITHUB & AMP", "spending": "AI-FORBRUG", "system": "SYSTEM"}
+	titles := map[string]string{"agenda": "KOMMENDE", "tasks": "OPGAVER", "note": "NOTER", "system": "SYSTEM"}
 	title := titles[w.Type]
 	if w.Title != "" {
 		title = w.Title
@@ -531,12 +716,6 @@ func (p *painter) widget(r image.Rectangle, w Widget, accent color.RGBA) {
 		for index, line := range lines {
 			p.text(x, y+112+index*48, 31, false, line, white, limit)
 		}
-	case "activity":
-		p.text(x, y+150, 52, false, widgetLine(w, 0, "Ingen aktivitet"), white, limit)
-		p.text(x, y+214, 29, false, widgetLine(w, 1, "Ingen konto tilsluttet"), muted, limit)
-	case "spending":
-		p.text(x, y+166, 72, true, widgetLine(w, 0, "Ingen data"), white, limit)
-		p.text(x, y+226, 29, false, widgetLine(w, 1, "Ingen konto tilsluttet"), muted, limit)
 	case "system":
 		p.text(x, y+166, 52, false, widgetLine(w, 0, "Ingen live-status"), white, limit)
 	}

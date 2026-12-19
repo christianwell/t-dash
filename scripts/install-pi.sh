@@ -13,6 +13,9 @@ if ! printf '%s\n' "$version" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0
     exit 2
 fi
 test -f "$binary" && test -f "$key"
+if ! command -v cec-ctl >/dev/null 2>&1; then
+    echo "note: install v4l-utils to enable optional HDMI-CEC TV schedules" >&2
+fi
 if [ "$("$binary" -version)" != "$version" ]; then
     echo "binary version does not match the requested release" >&2
     exit 2

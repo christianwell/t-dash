@@ -5,7 +5,8 @@
     {"id":"weather","type":"weather","x":8,"y":0,"w":4,"h":1,"accent":"#93efbc"},
     {"id":"agenda","type":"agenda","x":0,"y":1,"w":6,"h":1,"accent":"#93efbc"},
     {"id":"tasks","type":"tasks","x":6,"y":1,"w":6,"h":1,"accent":"#93efbc"},
-    {"id":"music","type":"music","x":0,"y":2,"w":8,"h":1,"accent":"#93efbc"},
-    {"id":"system","type":"system","x":8,"y":2,"w":4,"h":1,"accent":"#93efbc"}
+    {"id":"music","type":"music","x":0,"y":2,"w":4,"h":1,"accent":"#93efbc"},
+    {"id":"activity","type":"activity","x":4,"y":2,"w":4,"h":1,"accent":"#93efbc"},
+    {"id":"spending","type":"spending","x":8,"y":2,"w":4,"h":1,"accent":"#93efbc"}
   ]
 }

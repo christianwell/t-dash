@@ -20,6 +20,8 @@ Use `README.md` for setup and operating procedures. Preserve these repository-sp
 - `weather.go` fetches Open-Meteo only after configuration and caches readings privately; label stale or unavailable readings instead of replacing them with samples.
 - `spotify.go` is read-only and uses OAuth PKCE with loopback redirects, never a client secret or LAN redirect. Serialize refreshes with disconnects and clear tokens when the client ID changes. Poll playback and download artwork in bounded background work, cache artwork by URL, and interpolate progress locally.
 - `calendar.go` and `ical.go` merge private Google Calendar and AULA feeds. Allow only the exact HTTPS Google host or AULA and its subdomains, reject redirects, bound recurrence, deduplicate AULA events, and mark cached events stale after failures.
+- `github.go`, `hackatime.go`, and `usage.go` fetch only their documented APIs in bounded background workers. Keep credentials and private responses in mode-0600 caches outside exports, honor GitHub conditional polling, and never substitute Amp telemetry or invented values for Codex/ChatGPT allowance.
+- `tv.go` owns CEC power state and Europe/Copenhagen schedules. Use fixed `cec-ctl` arguments without a shell, default schedules to disabled, query before scheduled power changes, support overnight windows, and pause automation for 12 hours after manual power actions. Keep-awake only recovers standby during the on-window and must not claim to clear Sony's internal sleep timer. TV power actions stay in the paired editor, not MCP.
 
 ## Private data
 
@@ -31,6 +33,7 @@ Use `README.md` for setup and operating procedures. Preserve these repository-sp
 - Run `go test ./...` and `go vet ./...` for Go changes; add `go test -race ./...` for editor, service, cache, concurrency, or update changes. Run `node --check web/app.js` and exercise affected editor interactions at phone and desktop widths.
 - Inspect rendered PNGs for every affected TV state. For Pi deployments, inspect the real framebuffer or TV rather than relying on fixtures or cross-builds.
 - Cross-build with `GOOS=linux GOARCH=arm GOARM=7 go build -o /tmp/dashboardos-armv7 .` (`GOARCH=arm64` on 64-bit Pi OS), then test on the Pi. Use `scripts/pi-check.sh` and record HDMI mode, overscan, framebuffer format, resources, temperature, reboot, and network-loss behavior for Pi-facing changes.
+- Exercise TV schedules against a fake CEC transport first. Test standby, wake, source selection, keep-awake and manual pause on the real TV only with the user's approval, and report each operation separately.
 - Test signature/checksum rejection, installation, and rollback for update changes. Preserve the previous executable and private state after failure. Identify removable disks before imaging and preserve user data unless erasure is authorized.
 
 ## Releases and managed Pis

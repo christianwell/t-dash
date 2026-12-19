@@ -144,7 +144,7 @@ func TestMCPToolsPersistNotesTasksAndLayout(t *testing.T) {
 	if full := callMCPTestTool(t, e, "dashboard_show_note", map[string]any{"title": "Dagens plan", "lines": []string{"Morgenmad", "Skole", "Læs 20 minutter"}}); !full.IsError {
 		t.Fatal("note was added without free grid space")
 	}
-	if removed := callMCPTestTool(t, e, "dashboard_remove_box", map[string]any{"widgetId": "system"}); removed.IsError {
+	if removed := callMCPTestTool(t, e, "dashboard_remove_box", map[string]any{"widgetId": "spending"}); removed.IsError {
 		t.Fatal(removed.StructuredContent.Error)
 	}
 	note := callMCPTestTool(t, e, "dashboard_show_note", map[string]any{"title": "Dagens plan", "lines": []string{"Morgenmad", "Skole", "Læs 20 minutter"}})

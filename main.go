@@ -16,6 +16,16 @@ import (
 	"time"
 )
 
+func defaultCECDevice() string {
+	if value := os.Getenv("DASHBOARDOS_CEC_DEVICE"); value != "" {
+		return value
+	}
+	if _, err := os.Stat("/dev/cec0"); err == nil {
+		return "/dev/cec0"
+	}
+	return ""
+}
+
 func main() {
 	config := flag.String("config", "config/demo.json", "layout JSON path")
 	output := flag.String("output", "preview.png", "PNG preview path")
@@ -26,6 +36,7 @@ func main() {
 	spotifyClientID := flag.String("spotify-client-id", os.Getenv("DASHBOARDOS_SPOTIFY_CLIENT_ID"), "Spotify developer app client ID for read-only now playing")
 	updateKey := flag.String("update-key", "", "trusted Ed25519 release public key PEM (required for signed updates)")
 	managedUpdate := flag.Bool("managed-update", false, "allow paired editor to stage verified updates (requires dashboardos-update.path)")
+	cecDevice := flag.String("cec", defaultCECDevice(), "Linux CEC device for optional TV schedules, e.g. /dev/cec0")
 	applyUpdate := flag.Bool("apply-update", false, "apply a staged update from the root-owned update service")
 	installDir := flag.String("install-dir", "/opt/dashboardos", "root-owned managed installation")
 	showVersion := flag.Bool("version", false, "print the built version and exit")
@@ -62,8 +73,13 @@ func main() {
 	spotify := newSpotifyService(*config, *spotifyClientID)
 	calendar := newCalendarService(*config)
 	system := newSystemService()
+	github := newGitHubService(*config)
+	hackatime := newHackatimeService(*config)
+	usage := newAIUsageService(*config)
+	liveServices := renderServices{weather: weather, spotify: spotify, calendar: calendar, system: system, github: github, hackatime: hackatime, usage: usage}
 	updates := newUpdater(*config, *updateKey)
 	updates.managed = *managedUpdate
+	tv := newTVService(*config, *cecDevice, location)
 	if *listen != "" || *device != "" {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -71,12 +87,18 @@ func main() {
 		go spotify.run(ctx, *config)
 		go calendar.run(ctx, *config)
 		go system.run(ctx)
+		go github.run(ctx, *config)
+		go hackatime.run(ctx, *config)
+		go usage.run(ctx, *config)
+		go tv.run(ctx)
 	}
 	if *listen != "" {
 		e, err := newEditor(*config, location, weather, spotify, calendar, system, updates)
 		if err != nil {
 			log.Fatal(err)
 		}
+		e.github, e.hackatime, e.usage = github, hackatime, usage
+		e.tv = tv
 		if *authFile != "" {
 			e.login, err = loadLoginService(*authFile)
 			if err != nil {
@@ -120,7 +142,7 @@ func main() {
 	}
 	defer p.close()
 	if *device == "" {
-		p.renderWithServices(layout, time.Now().In(location), weather, spotify, calendar, system)
+		p.renderWithServices(layout, time.Now().In(location), liveServices)
 		file, err := os.Create(*output)
 		if err != nil {
 			log.Fatal(err)
@@ -147,6 +169,7 @@ func main() {
 	var lastWeather string
 	var lastSpotify string
 	var lastCalendar string
+	var lastIntegrations string
 	for {
 		info, err := os.Stat(*config)
 		if err == nil && !info.ModTime().Equal(lastConfig) {
@@ -186,13 +209,15 @@ func main() {
 		for _, event := range events {
 			calendarTag += event.ID + event.Title + event.Start.String()
 		}
-		if minute := now.Format("2006-01-02 15:04 -0700"); minute != lastMinute || weatherTag != lastWeather || spotifyTag != lastSpotify || calendarTag != lastCalendar {
-			p.renderWithServices(layout, now, weather, spotify, calendar, system)
+		integrationsTag := fmt.Sprintf("%#v|%#v|%#v", github.snapshot(), hackatime.snapshot(), usage.snapshot())
+		if minute := now.Format("2006-01-02 15:04 -0700"); minute != lastMinute || weatherTag != lastWeather || spotifyTag != lastSpotify || calendarTag != lastCalendar || integrationsTag != lastIntegrations {
+			p.renderWithServices(layout, now, liveServices)
 			fb.blit(p.img)
 			lastMinute = minute
 			lastWeather = weatherTag
 			lastSpotify = spotifyTag
 			lastCalendar = calendarTag
+			lastIntegrations = integrationsTag
 		}
 		select {
 		case <-stop:

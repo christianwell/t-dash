@@ -22,8 +22,8 @@ func sample(t *testing.T) Layout {
 
 func TestLayoutValidation(t *testing.T) {
 	l := sample(t)
-	if len(l.Widgets) != 6 {
-		t.Fatal("expected six widgets on the simple screen")
+	if len(l.Widgets) != 7 {
+		t.Fatal("expected clock, weather, two main cards and three compact cards")
 	}
 	tests := []struct {
 		name   string
@@ -127,6 +127,7 @@ func TestCompactMusicArtworkAndProgress(t *testing.T) {
 	}
 	defer p.close()
 	widget := sample(t).Widgets[4]
+	widget.W = 8
 	r := bounds(widget)
 	accent := parseColor(widget.Accent)
 	artColor := color.RGBA{R: 120, G: 75, B: 55, A: 255}
