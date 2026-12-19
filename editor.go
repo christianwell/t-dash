@@ -34,9 +34,9 @@ type editor struct {
 	spotify   *spotifyService
 	calendar  *calendarService
 	system    *systemService
-	github    *gitHubService
 	hackatime *hackatimeService
 	usage     *aiUsageService
+	codex     *codexService
 	tv        *tvService
 	updates   *updater
 	login     *loginService
@@ -459,6 +459,13 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		e.handleLogout(w, r)
+	case "/api/pair/end":
+		remote, _, remoteErr := net.SplitHostPort(r.RemoteAddr)
+		if e.login != nil || r.Method != http.MethodPost || remoteErr != nil || net.ParseIP(remote) == nil || !net.ParseIP(remote).IsLoopback() {
+			http.NotFound(w, r)
+			return
+		}
+		e.handleLogout(w, r)
 	case "/api/calendar":
 		if e.calendar == nil {
 			http.NotFound(w, r)
@@ -534,12 +541,6 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			http.Error(w, "method not allowed", 405)
 		}
-	case "/api/github":
-		if e.github == nil {
-			http.NotFound(w, r)
-			return
-		}
-		serveCredentialIntegration(w, r, e.github, func() any { return e.github.snapshot() }, "GitHub")
 	case "/api/hackatime":
 		if e.hackatime == nil {
 			http.NotFound(w, r)
@@ -552,6 +553,30 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		serveCredentialIntegration(w, r, e.usage, func() any { return e.usage.snapshot() }, "AI Gateway")
+	case "/api/codex":
+		if e.codex == nil {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, 200, e.codex.snapshot())
+		case http.MethodPut:
+			remote, _, err := net.SplitHostPort(r.RemoteAddr)
+			host, _, hostErr := net.SplitHostPort(r.Host)
+			if err != nil || hostErr != nil || net.ParseIP(remote) == nil || !net.ParseIP(remote).IsLoopback() || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+				http.NotFound(w, r)
+				return
+			}
+			var reading codexReading
+			if err := decodeRequest(r, &reading); err != nil || e.codex.update(reading) != nil {
+				apiError(w, 400, "ugyldige Codex-tal")
+				return
+			}
+			writeJSON(w, 200, e.codex.snapshot())
+		default:
+			http.Error(w, "method not allowed", 405)
+		}
 	case "/api/tv":
 		if e.tv == nil {
 			http.NotFound(w, r)
@@ -718,7 +743,7 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		e.previewMu.Lock()
 		defer e.previewMu.Unlock()
-		e.preview.renderWithServices(layout, time.Now().In(e.location), renderServices{weather: e.weather, spotify: e.spotify, calendar: e.calendar, system: e.system, github: e.github, hackatime: e.hackatime, usage: e.usage})
+		e.preview.renderWithServices(layout, time.Now().In(e.location), renderServices{weather: e.weather, spotify: e.spotify, calendar: e.calendar, system: e.system, hackatime: e.hackatime, usage: e.usage, codex: e.codex})
 		w.Header().Set("Content-Type", "image/png")
 		if err := png.Encode(w, e.preview.img); err != nil {
 			return

@@ -1,6 +1,6 @@
 # DashboardOS
 
-An early TV dashboard based on `design/image.png`: one fixed 1920 × 1080 dark screen with an unboxed clock and weather, two main cards and a compact bottom row. The Danish/Copenhagen clock and Pi system readings are live; weather, Spotify playback, Google Calendar events, Hack Club mentions, Hackatime coding activity and Token Pass credit become live when configured in the editor. Notes and tasks can be managed through the editor or MCP. The phone editor and Linux framebuffer use the same native renderer for previews and TV output. There is no browser running on the TV.
+An early TV dashboard based on `design/image.png`: one fixed 1920 × 1080 dark screen with an unboxed clock and weather, two main cards and a compact bottom row. The Danish/Copenhagen clock and Pi system readings are live; weather, Spotify playback, Google Calendar events, Hackatime coding activity, Codex quota and Token Pass credit become live when configured. Notes and tasks can be managed through the editor or MCP. The phone editor and Linux framebuffer use the same native renderer for previews and TV output. There is no browser running on the TV.
 
 ## Run it
 
@@ -80,21 +80,37 @@ For AULA, sign in at [aula.dk](https://www.aula.dk/) and open **Kalender → Kal
 
 DashboardOS merges up to eight feeds and deduplicates overlapping events from AULA's week and year calendars. It accepts only HTTPS Google Calendar addresses and `aula.dk` or its subdomains, and rejects redirects. It fetches feeds every five minutes while an agenda box exists, supports all-day events, Danish time zones, daily/weekly/monthly/yearly recurrence, exclusions, moved occurrences and cancellations, and converts event times to Europe/Copenhagen. Secret addresses and cached events live in `layout.json.calendar.json` with mode 0600, separate from the exported layout. A failed refresh keeps cached events and marks them **FORÆLDET**; with no cached events it shows **OFFLINE**. **Afbryd kalender** deletes all private addresses and cached events. Recurrence expansion uses the MIT-licensed `rrule-go` package; its notice is in `licenses/rrule-go.txt`.
 
-## Hack Club mentions and Hackatime
+## Hackatime
 
-The **Projekter** card combines unread Hack Club mentions with Hackatime coding activity. Select it in the editor to connect either or both services.
-
-For GitHub, create a **classic** personal access token with the `notifications` scope at <https://github.com/settings/tokens>. GitHub's notifications endpoint does not support fine-grained personal access tokens. Paste the token into **GitHub-token til Hack Club-mentions** and choose **Forbind**. DashboardOS polls `GET /notifications?participating=true&per_page=50`, follows up to four pages (with a `200+` indicator when more remain), honors GitHub's `X-Poll-Interval`, and uses `Last-Modified`/`If-Modified-Since` for conditional requests. It keeps only unread `mention` and `team_mention` threads from repositories owned by `hackclub`; it does not mark notifications read or write to GitHub.
+The **Projekter** card displays Hackatime coding activity. Select it in the editor to connect the service.
 
 For Hackatime, copy the API key from <https://hackatime.hackclub.com/my/settings> and choose **Forbind**. DashboardOS reads today's `statusbar/today` total and `my/heartbeats/most_recent` once per minute. A latest heartbeat no more than five minutes old counts as coding now. The card shows today's total and latest project; no editor history or source code is fetched.
 
-GitHub and Hackatime credentials and cached responses live in `layout.json.github.json` and `layout.json.hackatime.json` with mode 0600, separate from the exported layout. Failed refreshes retain cached data and mark it **FORÆLDET**. **Afbryd** deletes each service's credential and cache.
+Hackatime credentials and cached responses live in `layout.json.hackatime.json` with mode 0600, separate from the exported layout. Failed refreshes retain cached data and mark it **FORÆLDET**. **Afbryd** deletes the credential and cache. Old `layout.json.github.json` files from earlier versions are no longer read; remove them from a private installation if they still exist.
 
 ## Token Pass and AI Gateway credit
 
 Select **AI-forbrug** and paste a **standard** Vercel AI Gateway API key, not a Token Pass-scoped key. DashboardOS calls `GET https://ai-gateway.vercel.sh/v1/credits` every five minutes and displays Token Pass remaining credit and reset time when an active pass exists, plus the separate AI Gateway balance. Values are USD. `total_used` is lifetime credit used, not today's spending. A null Token Pass balance is shown as unknown rather than zero.
 
-The key and cached reading live in `layout.json.ai-usage.json` with mode 0600 and are never included in layout exports. Failed refreshes mark cached values **FORÆLDET**; disconnecting deletes both. ChatGPT/Codex subscription allowance is not included because there is no supported Pi-readable API for that shared allowance; Amp telemetry or Token Pass totals must not be substituted for it.
+The key and cached reading live in `layout.json.ai-usage.json` with mode 0600 and are never included in layout exports. Failed refreshes mark cached values **FORÆLDET**; disconnecting deletes both.
+
+## Automatic Codex usage
+
+The **AI-forbrug** card also shows signed-in Codex/ChatGPT quota percentages for the short and weekly windows. The Codex CLI on your computer must already be signed in with ChatGPT (not an API key). DashboardOS does not read OpenAI API billing, Amp telemetry or Token Pass as a substitute for Codex quota. Codex's [documented app-server](https://developers.openai.com/codex/app-server) supplies `account/rateLimits/read` on the computer; a five-minute user timer sends only the percentages, window lengths, reset times and observation time through SSH to the Pi's loopback-only paired editor. No OAuth credentials leave the computer. The Pi stores snapshots in `layout.json.codex.json` (mode 0600), outside layout exports. When the computer is off or SSH fails, the TV shows **FORÆLDET** after 15 minutes rather than presenting outdated numbers as live.
+
+On the computer that runs Codex, set up the user timer after the new DashboardOS release is installed on the Pi:
+
+```sh
+python3 scripts/codex-sync.py --check
+install -Dm755 scripts/codex-sync.py "$HOME/.local/share/dashboardos/codex-sync.py"
+install -Dm644 scripts/dashboardos-codex.service "$HOME/.config/systemd/user/dashboardos-codex.service"
+install -Dm644 scripts/dashboardos-codex.timer "$HOME/.config/systemd/user/dashboardos-codex.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now dashboardos-codex.timer
+systemctl --user start dashboardos-codex.service
+```
+
+The computer needs working passwordless `ssh christian@dashboardos.local` and permission to read the `dashboardos.service` journal on the Pi. The timer works while this computer's user session is running; it cannot update while the computer is off. Use `systemctl --user status dashboardos-codex.service` to check errors, `systemctl --user disable --now dashboardos-codex.timer` to stop updates, or `python3 scripts/codex-sync.py --host USER@HOST` for another Pi. This setup uses the Pi's rotating pairing code only inside the Pi, over loopback; no SSH password is needed. HTML-login mode disables the pairing route and requires a different integration.
 
 ## TV schedules and keep-awake
 
@@ -144,7 +160,7 @@ After installing the plugin, select it in a chat and ask, for example, “Show a
 
 ## Architecture decision
 
-The appliance uses Go software drawing into one RGBA frame, with PNG output for desktop/editor inspection and a direct framebuffer blit. Its small local HTTP service is served by the same process. Only configured weather, Spotify, calendar, GitHub, Hackatime and AI Gateway boxes make external requests, on bounded background workers; drawing never waits on the network. The unboxed clock and sparse cards follow `image.png`; private files under `design/` are never used as runtime assets. Lato is bundled under SIL OFL 1.1; see `assets/LATO-LICENSE.txt`.
+The appliance uses Go software drawing into one RGBA frame, with PNG output for desktop/editor inspection and a direct framebuffer blit. Its small local HTTP service is served by the same process. Only configured weather, Spotify, calendar, Hackatime and AI Gateway boxes make external requests, on bounded background workers; drawing never waits on the network. The unboxed clock and sparse cards follow `image.png`; private files under `design/` are never used as runtime assets. Lato is bundled under SIL OFL 1.1; see `assets/LATO-LICENSE.txt`.
 
 Glance is a server-rendered web dashboard, Homepage is a web app, and MagicMirror² uses Electron. Each would require a resident TV browser (or Electron) on top of its server for this appliance. They remain options if measurements on the **Pi 3 Model A+** show adequate headroom, but a desktop run cannot establish that. A native LVGL/DRM renderer could be a later alternative if the framebuffer path fails on the actual display; no LVGL dependency or Pi compatibility claim is made here.
 

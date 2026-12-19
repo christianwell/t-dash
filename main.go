@@ -73,10 +73,10 @@ func main() {
 	spotify := newSpotifyService(*config, *spotifyClientID)
 	calendar := newCalendarService(*config)
 	system := newSystemService()
-	github := newGitHubService(*config)
 	hackatime := newHackatimeService(*config)
 	usage := newAIUsageService(*config)
-	liveServices := renderServices{weather: weather, spotify: spotify, calendar: calendar, system: system, github: github, hackatime: hackatime, usage: usage}
+	codex := newCodexService(*config)
+	liveServices := renderServices{weather: weather, spotify: spotify, calendar: calendar, system: system, hackatime: hackatime, usage: usage, codex: codex}
 	updates := newUpdater(*config, *updateKey)
 	updates.managed = *managedUpdate
 	tv := newTVService(*config, *cecDevice, location)
@@ -87,7 +87,6 @@ func main() {
 		go spotify.run(ctx, *config)
 		go calendar.run(ctx, *config)
 		go system.run(ctx)
-		go github.run(ctx, *config)
 		go hackatime.run(ctx, *config)
 		go usage.run(ctx, *config)
 		go tv.run(ctx)
@@ -97,7 +96,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		e.github, e.hackatime, e.usage = github, hackatime, usage
+		e.hackatime, e.usage, e.codex = hackatime, usage, codex
 		e.tv = tv
 		if *authFile != "" {
 			e.login, err = loadLoginService(*authFile)
@@ -209,7 +208,7 @@ func main() {
 		for _, event := range events {
 			calendarTag += event.ID + event.Title + event.Start.String()
 		}
-		integrationsTag := fmt.Sprintf("%#v|%#v|%#v", github.snapshot(), hackatime.snapshot(), usage.snapshot())
+		integrationsTag := fmt.Sprintf("%#v|%#v|%#v", hackatime.snapshot(), usage.snapshot(), codex.snapshot())
 		if minute := now.Format("2006-01-02 15:04 -0700"); minute != lastMinute || weatherTag != lastWeather || spotifyTag != lastSpotify || calendarTag != lastCalendar || integrationsTag != lastIntegrations {
 			p.renderWithServices(layout, now, liveServices)
 			fb.blit(p.img)

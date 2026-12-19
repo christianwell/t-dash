@@ -2,12 +2,17 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
+
+type integrationAPIError struct{ status int }
+
+func (e integrationAPIError) Error() string { return fmt.Sprintf("integration returned %d", e.status) }
 
 func integrationHTTPClient() *http.Client {
 	return &http.Client{

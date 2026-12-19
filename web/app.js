@@ -10,7 +10,7 @@ const defaults = {
 const rowTop = [48, 432, 820], rowEnd = [405, 795, 994]
 let layout, saved, revision, selected, previewUrl, previewTimer, previewSequence = 0, messageTimer, weatherStatusToken
 let spotifyConnected = false, spotifyStatusToken, calendarConnected = false, calendarStatusToken, htmlLogin = false
-const integrationStatusTokens = { github: '', hackatime: '', 'ai-usage': '' }
+const integrationStatusTokens = { hackatime: '', 'ai-usage': '' }
 const undoStack = [], redoStack = []
 let historyGroup = null
 
@@ -240,13 +240,31 @@ $('calendar-disconnect').addEventListener('click', async () => {
 setInterval(refreshCalendarStatus, 20000)
 
 const integrations = {
-  github: { widget: 'activity', label: 'GitHub', disconnected: 'Indsæt en klassisk GitHub-token med notifications-adgang.' },
   hackatime: { widget: 'activity', label: 'Hackatime', disconnected: 'Indsæt API-nøglen fra dine Hackatime-indstillinger.' },
   'ai-usage': { widget: 'spending', label: 'AI Gateway', disconnected: 'Indsæt en standard AI Gateway API-nøgle.' }
 }
 
+let codexStatusToken = ''
+async function refreshCodexStatus() {
+  if (chosen()?.type !== 'spending') return
+  try {
+    const response = await request('/api/codex'), data = await response.json()
+    if (chosen()?.type !== 'spending') return
+    let text = 'Afventer automatisk Codex-synkronisering fra computeren.'
+    if (data.status === 'offline') text = 'Codex-data er ikke tilgængelige. Tjek synkroniseringen på computeren.'
+    if (data.status === 'stale') text = 'Codex · forældet. Computeren har ikke synkroniseret i over 15 minutter.'
+    if (data.status === 'live') {
+      const windowText = (window) => window ? `${window.windowDurationMins === 10080 ? 'Uge' : `${window.windowDurationMins / 60} timer`}: ${window.usedPercent}% brugt, nulstilles ${new Date(window.resetsAt).toLocaleString('da-DK', { timeZone: 'Europe/Copenhagen', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''
+      text = [windowText(data.reading.primary), windowText(data.reading.secondary)].filter(Boolean).join(' · ') + ' · LIVE'
+    }
+    $('codex-status').textContent = text
+    const token = JSON.stringify(data)
+    if (codexStatusToken !== token) { codexStatusToken = token; schedulePreview() }
+  } catch { $('codex-status').textContent = 'Codex-status kunne ikke hentes.' }
+}
+setInterval(refreshCodexStatus, 15000)
+
 function integrationLiveText(kind, data) {
-  if (kind === 'github') return `${data.mentions?.length || 0}${data.truncated ? '+' : ''} uleste Hack Club-mentions · live`
   if (kind === 'hackatime') return data.active ? `${data.reading?.project || 'Projekt'} · kodning nu` : 'Hackatime er forbundet · live'
   return data.reading?.hasTokenPass ? 'Token Pass og Gateway-saldo · live' : 'AI Gateway-saldo · live · intet Token Pass'
 }
@@ -330,8 +348,8 @@ function showDetails() {
   $('system-settings').hidden = w.type !== 'system'
   if (w.type === 'agenda') refreshCalendarStatus()
   if (w.type === 'music') refreshSpotifyStatus()
-  if (w.type === 'activity') { refreshIntegrationStatus('github'); refreshIntegrationStatus('hackatime') }
-  if (w.type === 'spending') refreshIntegrationStatus('ai-usage')
+  if (w.type === 'activity') refreshIntegrationStatus('hackatime')
+  if (w.type === 'spending') { refreshIntegrationStatus('ai-usage'); refreshCodexStatus() }
   $('weather-demo').hidden = !w.weather
   $('weather-query').value = w.weather?.name || ''
   $('weather-results').replaceChildren()

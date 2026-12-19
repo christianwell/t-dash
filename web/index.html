@@ -78,11 +78,6 @@
             <p class="weather-credit">Forbind fra en computer via 127.0.0.1. Musik hentes direkte af Pi’en; adgang gemmes privat, ikke i layoutet.</p>
           </div>
           <div id="activity-settings" class="weather-settings" hidden>
-            <label for="github-token">GitHub-token til Hack Club-mentions</label>
-            <div class="location-search"><input id="github-token" type="password" maxlength="512" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Klassisk token med notifications-adgang"><button id="github-connect" type="button">Forbind</button></div>
-            <p id="github-status" class="weather-status" role="status"></p>
-            <button id="github-disconnect" class="subtle" type="button" hidden>Afbryd GitHub</button>
-            <p class="weather-credit">Brug en <a href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">klassisk GitHub-token</a> med notifications-scope. Kun uleste mentions fra Hack Club gemmes privat.</p>
             <label for="hackatime-token">Hackatime API-nøgle</label>
             <div class="location-search"><input id="hackatime-token" type="password" maxlength="512" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Fra Hackatime-indstillinger"><button id="hackatime-connect" type="button">Forbind</button></div>
             <p id="hackatime-status" class="weather-status" role="status"></p>
@@ -90,6 +85,9 @@
             <p class="weather-credit">Find nøglen under <a href="https://hackatime.hackclub.com/my/settings" target="_blank" rel="noopener noreferrer">Hackatime-indstillinger</a>. Den bruges kun til dagens kodetid og seneste projekt.</p>
           </div>
           <div id="usage-settings" class="weather-settings" hidden>
+            <span class="eyebrow">CODEX · AUTOMATISK</span>
+            <p id="codex-status" class="weather-status" role="status">Henter Codex-status …</p>
+            <p class="weather-credit">Codex på din computer sender automatisk 5-timers- og ugeforbrug til TV’et via SSH, når computeren er tændt. Ingen ChatGPT-login gemmes på Pi’en.</p>
             <label for="ai-usage-token">AI Gateway API-nøgle</label>
             <div class="location-search"><input id="ai-usage-token" type="password" maxlength="512" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Standard AI Gateway-nøgle"><button id="ai-usage-connect" type="button">Forbind</button></div>
             <p id="ai-usage-status" class="weather-status" role="status"></p>

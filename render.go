@@ -137,9 +137,9 @@ type renderServices struct {
 	spotify   *spotifyService
 	calendar  *calendarService
 	system    *systemService
-	github    *gitHubService
 	hackatime *hackatimeService
 	usage     *aiUsageService
+	codex     *codexService
 }
 
 func (p *painter) render(layout Layout, now time.Time) {
@@ -194,22 +194,22 @@ func (p *painter) renderWithServices(layout Layout, now time.Time, services rend
 			}
 		case "activity":
 			p.rounded(r, 20, card)
-			github := gitHubSnapshot{Status: "disconnected"}
 			hackatime := hackatimeSnapshot{Status: "disconnected"}
-			if services.github != nil {
-				github = services.github.snapshot()
-			}
 			if services.hackatime != nil {
 				hackatime = services.hackatime.snapshot()
 			}
-			p.projects(r, w, accent, github, hackatime, now)
+			p.projects(r, w, accent, hackatime)
 		case "spending":
 			p.rounded(r, 20, card)
 			usage := aiUsageSnapshot{Status: "disconnected"}
 			if services.usage != nil {
 				usage = services.usage.snapshot()
 			}
-			p.aiUsage(r, w, accent, usage, now)
+			codex := codexSnapshot{Status: "disconnected"}
+			if services.codex != nil {
+				codex = services.codex.snapshot()
+			}
+			p.aiUsage(r, w, accent, usage, codex, now)
 		default:
 			p.rounded(r, 20, card)
 			p.widget(r, w, accent)
@@ -534,68 +534,25 @@ func codingDuration(seconds int64) string {
 	return fmt.Sprintf("%d t %d min", hours, minutes)
 }
 
-func projectsLabel(github gitHubSnapshot, hackatime hackatimeSnapshot) string {
-	for _, status := range []string{github.Status, hackatime.Status} {
-		if status == "reauthorize" {
-			return "FORBIND IGEN"
-		}
-	}
-	for _, status := range []string{github.Status, hackatime.Status} {
-		if status == "stale" || status == "offline" {
-			return "FORÆLDET"
-		}
-	}
-	for _, status := range []string{github.Status, hackatime.Status} {
-		if status == "loading" {
-			return "HENTER"
-		}
-	}
-	for _, status := range []string{github.Status, hackatime.Status} {
-		if status == "live" {
-			return "LIVE"
-		}
-	}
-	return ""
-}
-
-func (p *painter) projects(r image.Rectangle, w Widget, accent color.RGBA, github gitHubSnapshot, hackatime hackatimeSnapshot, now time.Time) {
+func (p *painter) projects(r image.Rectangle, w Widget, accent color.RGBA, hackatime hackatimeSnapshot) {
 	title := w.Title
 	if title == "" {
 		title = "PROJEKTER"
 	}
-	if label := projectsLabel(github, hackatime); label != "" {
-		title += " · " + label
+	if hackatime.Status != "disconnected" {
+		title += " · " + map[string]string{"live": "LIVE", "stale": "FORÆLDET", "offline": "OFFLINE", "loading": "HENTER", "reauthorize": "FORBIND IGEN"}[hackatime.Status]
 	}
-	primary, secondary := "GitHub + Hackatime", "Forbind dem i editoren"
-	if github.Status != "disconnected" || hackatime.Status != "disconnected" {
-		primary, secondary = "Ingen kodning i dag", "Ingen Hack Club-mentions"
-		if hackatime.Status != "disconnected" {
-			if hackatime.Reading.UpdatedAt.IsZero() {
-				primary = "Henter kodetid …"
-			} else {
-				primary = codingDuration(hackatime.Reading.TodaySeconds) + " i dag"
-				if hackatime.Reading.Project != "" {
-					primary = codingDuration(hackatime.Reading.TodaySeconds) + " · " + hackatime.Reading.Project
-				}
-				if hackatime.Active {
-					primary += " · NU"
-				}
+	primary, secondary := "Forbind Hackatime", "Se dagens kodetid og seneste projekt"
+	if hackatime.Status != "disconnected" {
+		primary, secondary = "Henter kodetid …", ""
+		if !hackatime.Reading.UpdatedAt.IsZero() {
+			primary = codingDuration(hackatime.Reading.TodaySeconds) + " i dag"
+			if hackatime.Reading.Project != "" {
+				primary = codingDuration(hackatime.Reading.TodaySeconds) + " · " + hackatime.Reading.Project
 			}
-		}
-		if len(github.Mentions) > 0 {
-			latest := github.Mentions[0]
-			repository := strings.TrimPrefix(latest.Repository, "hackclub/")
-			mentionCount := fmt.Sprint(len(github.Mentions))
-			if github.Truncated {
-				mentionCount += "+"
+			if hackatime.Active {
+				primary += " · NU"
 			}
-			secondary = fmt.Sprintf("%s mentions · %s · %s", mentionCount, repository, latest.Title)
-			if hackatime.Status == "disconnected" {
-				primary, secondary = latest.Title, repository+" · "+latest.UpdatedAt.In(now.Location()).Format("15:04")
-			}
-		} else if hackatime.Status == "disconnected" && github.Status != "disconnected" {
-			primary = "Ingen Hack Club-mentions"
-			secondary = "Du er helt opdateret"
 		}
 	}
 	x, y, limit := r.Min.X+30, r.Min.Y+24, r.Dx()-60
@@ -616,13 +573,30 @@ func usd(value float64) string {
 	return "$" + strings.Replace(fmt.Sprintf("%.2f", value), ".", ",", 1)
 }
 
-func (p *painter) aiUsage(r image.Rectangle, w Widget, accent color.RGBA, usage aiUsageSnapshot, now time.Time) {
+func codexWindowText(window *codexWindow) string {
+	if window == nil {
+		return ""
+	}
+	period := fmt.Sprintf("%d t", window.WindowDurationMins/60)
+	if window.WindowDurationMins == 10080 {
+		period = "Uge"
+	} else if window.WindowDurationMins%60 != 0 {
+		period = fmt.Sprintf("%d min", window.WindowDurationMins)
+	}
+	return fmt.Sprintf("%s · %d%% brugt", period, window.UsedPercent)
+}
+
+func (p *painter) aiUsage(r image.Rectangle, w Widget, accent color.RGBA, usage aiUsageSnapshot, codex codexSnapshot, now time.Time) {
 	title := w.Title
 	if title == "" {
 		title = "AI-FORBRUG"
 	}
 	label := ""
-	switch usage.Status {
+	status := usage.Status
+	if codex.Status != "disconnected" {
+		status = codex.Status
+	}
+	switch status {
 	case "live":
 		label = "LIVE"
 	case "stale":
@@ -659,6 +633,19 @@ func (p *painter) aiUsage(r image.Rectangle, w Widget, accent color.RGBA, usage 
 			primary, secondary = "Forbind AI Gateway igen", "Nøglen blev ikke accepteret"
 		}
 	}
+	if codex.Status != "disconnected" {
+		primary, secondary = "Codex-data utilgængelige", "Åbn Codex på din computer"
+		if codex.Status == "stale" {
+			primary, secondary = "Codex · forældet", "Computeren synkroniserer ikke"
+		} else if codex.Status == "live" {
+			primary, secondary = "Codex · "+codexWindowText(codex.Reading.Primary), codexWindowText(codex.Reading.Secondary)
+			if codex.Reading.Primary == nil {
+				primary, secondary = "Codex · "+secondary, ""
+			} else if codex.Reading.Secondary != nil {
+				secondary += " · 5 t nulstilles " + codex.Reading.Primary.ResetsAt.In(now.Location()).Format("15:04")
+			}
+		}
+	}
 	x, y, limit := r.Min.X+30, r.Min.Y+24, r.Dx()-60
 	p.text(x, y+22, 20, false, strings.ToUpper(title), accent, limit)
 	if r.Dy() <= 200 {
@@ -668,8 +655,23 @@ func (p *painter) aiUsage(r image.Rectangle, w Widget, accent color.RGBA, usage 
 	}
 	p.text(x, y+126, 52, false, primary, white, limit)
 	p.text(x, y+183, 29, false, secondary, muted, limit)
-	if !usage.Reading.UpdatedAt.IsZero() {
-		p.text(x, y+229, 23, false, "Samlet forbrug · "+usd(usage.Reading.TotalUsed), muted, limit)
+	if codex.Status == "live" {
+		bottom := ""
+		if codex.Reading.Secondary != nil {
+			bottom = "Uge nulstilles " + codex.Reading.Secondary.ResetsAt.In(now.Location()).Format("2/1 15:04")
+		} else if codex.Reading.Primary != nil {
+			bottom = "Nulstilles " + codex.Reading.Primary.ResetsAt.In(now.Location()).Format("2/1 15:04")
+		}
+		if !usage.Reading.UpdatedAt.IsZero() {
+			bottom += " · Gateway " + usd(usage.Reading.Balance)
+		}
+		p.text(x, y+229, 23, false, strings.TrimPrefix(bottom, " · "), muted, limit)
+	} else if !usage.Reading.UpdatedAt.IsZero() {
+		bottom := "Gateway · " + usd(usage.Reading.Balance)
+		if codex.Status == "disconnected" {
+			bottom = "Samlet forbrug · " + usd(usage.Reading.TotalUsed)
+		}
+		p.text(x, y+229, 23, false, bottom, muted, limit)
 	}
 }
 

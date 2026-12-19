@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,110 +13,6 @@ import (
 	"testing"
 	"time"
 )
-
-func TestGitHubMentionsFilteringPollingAndRecovery(t *testing.T) {
-	requests := 0
-	fail := false
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer github-test-token" {
-			t.Errorf("missing GitHub authorization: %q", r.Header.Get("Authorization"))
-		}
-		requests++
-		if fail {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		if requests > 1 {
-			if r.Header.Get("If-Modified-Since") != "yesterday" {
-				t.Errorf("missing conditional poll: %q", r.Header.Get("If-Modified-Since"))
-			}
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		w.Header().Set("Last-Modified", "yesterday")
-		w.Header().Set("X-Poll-Interval", "120")
-		fmt.Fprint(w, `[
-			{"id":"1","reason":"mention","updated_at":"2026-12-14T12:00:00Z","repository":{"full_name":"hackclub/hackatime"},"subject":{"title":"Mention in DashboardOS"}},
-			{"id":"2","reason":"review_requested","updated_at":"2026-12-14T12:01:00Z","repository":{"full_name":"hackclub/hackatime"},"subject":{"title":"Not a mention"}},
-			{"id":"3","reason":"mention","updated_at":"2026-12-14T12:02:00Z","repository":{"full_name":"christianwell/t-dash"},"subject":{"title":"Different owner"}}
-		]`)
-	}))
-	defer server.Close()
-	path := filepath.Join(t.TempDir(), "layout.json")
-	s := newGitHubService(path)
-	s.endpoint = server.URL
-	if err := s.connect(context.Background(), "github-test-token"); err != nil {
-		t.Fatal(err)
-	}
-	snapshot := s.snapshot()
-	if snapshot.Status != "live" || len(snapshot.Mentions) != 1 || snapshot.Mentions[0].Title != "Mention in DashboardOS" {
-		t.Fatalf("filtered mentions: %#v", snapshot)
-	}
-	if data, _ := json.Marshal(snapshot); strings.Contains(string(data), "github-test-token") {
-		t.Fatal("snapshot exposed the GitHub token")
-	}
-	info, err := os.Stat(path + ".github.json")
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("private GitHub cache: %v %v", info, err)
-	}
-	restored := newGitHubService(path)
-	if !restored.configured() || len(restored.snapshot().Mentions) != 1 {
-		t.Fatal("GitHub cache did not survive restart")
-	}
-	s.mu.Lock()
-	s.retryAfter = time.Now().Add(-time.Second)
-	s.mu.Unlock()
-	s.refresh(context.Background())
-	if got := s.snapshot(); got.Status != "live" || len(got.Mentions) != 1 || requests != 2 {
-		t.Fatalf("conditional refresh: %#v requests=%d", got, requests)
-	}
-	fail = true
-	s.mu.Lock()
-	s.retryAfter = time.Now().Add(-time.Second)
-	s.mu.Unlock()
-	s.refresh(context.Background())
-	if got := s.snapshot(); got.Status != "stale" || len(got.Mentions) != 1 {
-		t.Fatalf("outage did not retain mentions: %#v", got)
-	}
-	if err := s.disconnect(); err != nil {
-		t.Fatal(err)
-	}
-	if s.configured() || s.snapshot().Status != "disconnected" {
-		t.Fatal("GitHub disconnect left configured state")
-	}
-	if _, err := os.Stat(path + ".github.json"); !os.IsNotExist(err) {
-		t.Fatal("GitHub disconnect retained private data")
-	}
-}
-
-func TestGitHubMentionOnSecondPage(t *testing.T) {
-	requests := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		if r.URL.Query().Get("page") == "2" {
-			fmt.Fprint(w, `[{"id":"page-2","reason":"mention","updated_at":"2026-12-14T12:00:00Z","repository":{"full_name":"hackclub/hackatime"},"subject":{"title":"Found on page two"}}]`)
-			return
-		}
-		fmt.Fprint(w, `[`)
-		for index := 0; index < 50; index++ {
-			if index > 0 {
-				fmt.Fprint(w, `,`)
-			}
-			fmt.Fprintf(w, `{"id":%q,"reason":"mention","updated_at":"2026-12-14T12:00:00Z","repository":{"full_name":"other/repo"},"subject":{"title":"Other repository"}}`, fmt.Sprint(index))
-		}
-		fmt.Fprint(w, `]`)
-	}))
-	defer server.Close()
-	s := newGitHubService(filepath.Join(t.TempDir(), "layout.json"))
-	s.endpoint = server.URL + "/notifications?participating=true"
-	if err := s.connect(context.Background(), "github-test-token"); err != nil {
-		t.Fatal(err)
-	}
-	snapshot := s.snapshot()
-	if requests != 2 || len(snapshot.Mentions) != 1 || snapshot.Mentions[0].Title != "Found on page two" || snapshot.Truncated {
-		t.Fatalf("second page was omitted: requests=%d snapshot=%#v", requests, snapshot)
-	}
-}
 
 func TestHackatimeReadingAndOutage(t *testing.T) {
 	fail := false
@@ -250,31 +147,116 @@ func TestIntegrationOldCacheIsStale(t *testing.T) {
 
 func TestCredentialIntegrationAPIProtectsToken(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer github-test-token" {
+		if r.Header.Get("Authorization") != "Bearer hackatime-test-key" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		fmt.Fprint(w, `[]`)
+		switch r.URL.Path {
+		case "/today":
+			fmt.Fprint(w, `{"data":{"grand_total":{"total_seconds":600}}}`)
+		case "/latest":
+			fmt.Fprint(w, `{"has_heartbeat":false}`)
+		}
 	}))
 	defer server.Close()
 	e := newMCPTestEditor(t)
-	e.github = newGitHubService(filepath.Join(t.TempDir(), "layout.json"))
-	e.github.endpoint = server.URL
-	if got := loginTestRequest(t, e, "PUT", "/api/github", map[string]string{"token": "github-test-token"}, nil).Code; got != 401 {
+	e.hackatime = newHackatimeService(filepath.Join(t.TempDir(), "layout.json"))
+	e.hackatime.todayURL, e.hackatime.latestURL = server.URL+"/today", server.URL+"/latest"
+	if got := loginTestRequest(t, e, "PUT", "/api/hackatime", map[string]string{"token": "hackatime-test-key"}, nil).Code; got != 401 {
 		t.Fatalf("unpaired credential write: %d", got)
 	}
 	paired := loginTestRequest(t, e, "POST", "/api/pair", map[string]string{"code": e.code}, nil)
 	cookie := paired.Result().Cookies()[0]
-	connected := loginTestRequest(t, e, "PUT", "/api/github", map[string]string{"token": "github-test-token"}, cookie)
-	if connected.Code != 200 || strings.Contains(connected.Body.String(), "github-test-token") || !strings.Contains(connected.Body.String(), `"status":"live"`) {
+	connected := loginTestRequest(t, e, "PUT", "/api/hackatime", map[string]string{"token": "hackatime-test-key"}, cookie)
+	if connected.Code != 200 || strings.Contains(connected.Body.String(), "hackatime-test-key") || !strings.Contains(connected.Body.String(), `"status":"live"`) {
 		t.Fatalf("credential API response: %d %s", connected.Code, connected.Body.String())
 	}
-	status := loginTestRequest(t, e, "GET", "/api/github", nil, cookie)
-	if status.Code != 200 || strings.Contains(status.Body.String(), "github-test-token") {
+	status := loginTestRequest(t, e, "GET", "/api/hackatime", nil, cookie)
+	if status.Code != 200 || strings.Contains(status.Body.String(), "hackatime-test-key") {
 		t.Fatalf("credential status exposed a secret: %d %s", status.Code, status.Body.String())
 	}
-	if got := loginTestRequest(t, e, "DELETE", "/api/github", nil, cookie); got.Code != 200 {
+	if got := loginTestRequest(t, e, "DELETE", "/api/hackatime", nil, cookie); got.Code != 200 {
 		t.Fatalf("credential disconnect: %d", got.Code)
+	}
+	if got := loginTestRequest(t, e, "GET", "/api/github", nil, cookie); got.Code != 404 {
+		t.Fatalf("removed GitHub API still responds: %d", got.Code)
+	}
+}
+
+func TestCodexPairedLoopbackSyncAndStale(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "layout.json")
+	e := newMCPTestEditor(t)
+	e.codex = newCodexService(path)
+	now := time.Now().UTC()
+	reading := codexReading{UpdatedAt: now, Primary: &codexWindow{UsedPercent: 27, WindowDurationMins: 300, ResetsAt: now.Add(2 * time.Hour)}, Secondary: &codexWindow{UsedPercent: 61, WindowDurationMins: 10080, ResetsAt: now.Add(3 * 24 * time.Hour)}}
+	call := func(method, url, remote string, cookie *http.Cookie, data codexReading) *httptest.ResponseRecorder {
+		t.Helper()
+		body, _ := json.Marshal(data)
+		req := httptest.NewRequest(method, url, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = remote
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		res := httptest.NewRecorder()
+		e.ServeHTTP(res, req)
+		return res
+	}
+	url := "http://127.0.0.1:8080/api/codex"
+	if got := call("PUT", url, "127.0.0.1:1357", nil, reading).Code; got != 401 {
+		t.Fatalf("unpaired sync accepted: %d", got)
+	}
+	paired := loginTestRequest(t, e, "POST", "/api/pair", map[string]string{"code": e.code}, nil)
+	cookie := paired.Result().Cookies()[0]
+	for _, remote := range []string{"192.0.2.10:1357", "[::ffff:192.0.2.1]:1357"} {
+		if got := call("PUT", url, remote, cookie, reading).Code; got != 404 {
+			t.Fatalf("non-loopback sync accepted from %q: %d", remote, got)
+		}
+	}
+	if got := call("PUT", "http://dashboard.local/api/codex", "127.0.0.1:1357", cookie, reading).Code; got != 404 {
+		t.Fatalf("LAN host sync accepted: %d", got)
+	}
+	if got := call("PUT", url, "127.0.0.1:1357", cookie, reading).Code; got != 200 {
+		t.Fatalf("paired loopback sync rejected: %d", got)
+	}
+	if got := e.codex.snapshot(); got.Status != "live" || got.Reading.Primary.UsedPercent != 27 || got.Reading.Secondary.UsedPercent != 61 {
+		t.Fatalf("wrong quota data: %+v", got)
+	}
+	preview := loginTestRequest(t, e, "POST", "/api/preview", sample(t), cookie)
+	if preview.Code != 200 {
+		t.Fatalf("editor preview failed: %d", preview.Code)
+	}
+	e.codex = nil
+	withoutCodex := loginTestRequest(t, e, "POST", "/api/preview", sample(t), cookie)
+	e.codex = newCodexService(path)
+	if withoutCodex.Code != 200 || bytes.Equal(preview.Body.Bytes(), withoutCodex.Body.Bytes()) {
+		t.Fatal("editor preview did not render Codex usage")
+	}
+	if info, err := os.Stat(path + ".codex.json"); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("Codex cache permissions: %v %v", info, err)
+	}
+	reading.Primary.UsedPercent = 101
+	if got := call("PUT", url, "127.0.0.1:1357", cookie, reading).Code; got != 400 {
+		t.Fatalf("invalid quota accepted: %d", got)
+	}
+	if got := e.codex.snapshot().Reading.Primary.UsedPercent; got != 27 {
+		t.Fatalf("invalid quota overwrote cache: %d", got)
+	}
+	reading.Primary.UsedPercent = 27
+	reading.UpdatedAt = now.Add(-20 * time.Minute)
+	if err := e.codex.update(reading); err == nil {
+		t.Fatal("older reading replaced current snapshot")
+	}
+	stale := newCodexService(filepath.Join(t.TempDir(), "other.json"))
+	encoded, _ := json.Marshal(reading)
+	if err := atomicFile(stale.path, encoded); err != nil || stale.snapshot().Status != "stale" {
+		t.Fatalf("stale snapshot not labelled: %v %+v", err, stale.snapshot())
+	}
+	if got := call("POST", "http://127.0.0.1:8080/api/pair/end", "127.0.0.1:1357", cookie, reading).Code; got != 200 {
+		t.Fatalf("temporary pairing did not close: %d", got)
+	}
+	if got := call("PUT", url, "127.0.0.1:1357", cookie, reading).Code; got != 401 {
+		t.Fatalf("closed pairing still accepted: %d", got)
 	}
 }
 
