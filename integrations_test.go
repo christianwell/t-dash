@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -225,6 +226,23 @@ func TestCodexPairedLoopbackSyncAndStale(t *testing.T) {
 	preview := loginTestRequest(t, e, "POST", "/api/preview", sample(t), cookie)
 	if preview.Code != 200 {
 		t.Fatalf("editor preview failed: %d", preview.Code)
+	}
+	img, err := png.Decode(bytes.NewReader(preview.Body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The short window has 73% left, the week 39%. Only the first
+	// clockwise ring should reach the bottom of its track.
+	for _, w := range sample(t).Widgets {
+		if w.Type == "spending" {
+			r := bounds(w)
+			for i, x := range []int{r.Min.X + 78, r.Min.X + 78 + (r.Dx()-28)/2} {
+				_, green, _, _ := img.At(x, r.Min.Y+150).RGBA()
+				if (green > 0x9000) != (i == 0) {
+					t.Errorf("Codex ring %d does not show remaining quota", i)
+				}
+			}
+		}
 	}
 	e.codex = nil
 	withoutCodex := loginTestRequest(t, e, "POST", "/api/preview", sample(t), cookie)

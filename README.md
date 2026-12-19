@@ -96,6 +96,8 @@ The key and cached reading live in `layout.json.ai-usage.json` with mode 0600 an
 
 ## Automatic Codex usage
 
+Each ring shows the percentage **remaining** for one Codex window. It turns amber at 25% and red at 10%. After a reset, **Afventer nye tal** replaces that ring until the computer sends fresh data. A separate live balance in the header shows Token Pass credit when active, otherwise AI Gateway credit.
+
 The **AI-forbrug** card also shows signed-in Codex/ChatGPT quota percentages for the short and weekly windows. The Codex CLI on your computer must already be signed in with ChatGPT (not an API key). DashboardOS does not read OpenAI API billing, Amp telemetry or Token Pass as a substitute for Codex quota. Codex's [documented app-server](https://developers.openai.com/codex/app-server) supplies `account/rateLimits/read` on the computer; a five-minute user timer sends only the percentages, window lengths, reset times and observation time through SSH to the Pi's loopback-only paired editor. No OAuth credentials leave the computer. The Pi stores snapshots in `layout.json.codex.json` (mode 0600), outside layout exports. When the computer is off or SSH fails, the TV shows **FORÆLDET** after 15 minutes rather than presenting outdated numbers as live.
 
 On the computer that runs Codex, set up the user timer after the new DashboardOS release is installed on the Pi:

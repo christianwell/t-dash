@@ -573,20 +573,118 @@ func usd(value float64) string {
 	return "$" + strings.Replace(fmt.Sprintf("%.2f", value), ".", ",", 1)
 }
 
-func codexWindowText(window *codexWindow) string {
-	if window == nil {
-		return ""
+func codexCountdown(d time.Duration) string {
+	minutes := int64(math.Ceil(d.Minutes()))
+	if minutes >= 1440 {
+		return fmt.Sprintf("%d d %d t", minutes/1440, minutes/60%24)
 	}
-	period := fmt.Sprintf("%d t", window.WindowDurationMins/60)
-	if window.WindowDurationMins == 10080 {
-		period = "Uge"
-	} else if window.WindowDurationMins%60 != 0 {
-		period = fmt.Sprintf("%d min", window.WindowDurationMins)
+	return codingDuration(minutes * 60)
+}
+
+func (p *painter) quotaRing(x, y, diameter, left int, accent color.RGBA) {
+	ink := white
+	if left <= 10 {
+		accent = color.RGBA{255, 145, 139, 255}
+		ink = accent
+	} else if left <= 25 {
+		accent = color.RGBA{255, 203, 121, 255}
+		ink = accent
 	}
-	return fmt.Sprintf("%s · %d%% brugt", period, window.UsedPercent)
+	r := image.Rect(x, y, x+diameter, y+diameter)
+	radius := float32(diameter) / 2
+	arc := func(percent int, c color.RGBA) {
+		v := vector.NewRasterizer(diameter, diameter)
+		v.MoveTo(radius, 0)
+		for i := 1; i <= percent; i++ {
+			s, cos := math.Sincos(float64(i) * math.Pi / 50)
+			v.LineTo(radius+radius*float32(s), radius-radius*float32(cos))
+		}
+		for i := percent; i >= 0; i-- {
+			s, cos := math.Sincos(float64(i) * math.Pi / 50)
+			v.LineTo(radius+radius*0.85*float32(s), radius-radius*0.85*float32(cos))
+		}
+		v.ClosePath()
+		v.Draw(p.img, r, image.NewUniform(c), image.Point{})
+	}
+	arc(100, color.RGBA{60, 64, 71, 255})
+	if left > 0 {
+		arc(left, accent)
+	}
+	size := 29
+	if diameter > 100 {
+		size = 44
+	} else if left == 100 {
+		size = 26
+	}
+	value := fmt.Sprintf("%d%%", left)
+	width := font.MeasureString(p.faces[fmt.Sprintf("Bold%d", size)], value).Ceil()
+	p.text(x+(diameter-width)/2, y+diameter/2+size/3, size, true, value, ink, diameter)
+}
+
+func (p *painter) codexQuota(r image.Rectangle, title string, accent color.RGBA, reading codexReading, usage aiUsageSnapshot, now time.Time) {
+	x, y, limit := r.Min.X+30, r.Min.Y, r.Dx()-60
+	if title == "" {
+		title = "Codex"
+	} else if !strings.Contains(strings.ToLower(title), "codex") {
+		title += " · Codex"
+	}
+	headingWidth := limit
+	if usage.Status == "live" {
+		credit := "Gateway " + usd(usage.Reading.Balance)
+		if usage.Reading.HasTokenPass {
+			credit = "Token Pass · ukendt"
+			if usage.Reading.TokenPassRemaining != nil {
+				credit = "Token Pass " + usd(*usage.Reading.TokenPassRemaining)
+			}
+		}
+		width := min(limit/2, font.MeasureString(p.faces["Regular20"], credit).Ceil())
+		p.text(x+limit-width, y+40, 20, false, credit, muted, width)
+		headingWidth -= width + 18
+	}
+	const label = " · TILBAGE · LIVE"
+	title = strings.ToUpper(title)
+	titleWidth := min(headingWidth-font.MeasureString(p.faces["Regular20"], label).Ceil(), font.MeasureString(p.faces["Regular20"], title).Ceil())
+	p.text(x, y+40, 20, false, title, accent, titleWidth)
+	p.text(x+titleWidth, y+40, 20, false, label, accent, headingWidth-titleWidth)
+	column := limit
+	if reading.Primary != nil && reading.Secondary != nil {
+		column = (limit - 32) / 2
+	}
+	tall := r.Dy() > 200
+	for _, window := range []*codexWindow{reading.Primary, reading.Secondary} {
+		if window == nil {
+			continue
+		}
+		period := codingDuration(int64(window.WindowDurationMins) * 60)
+		switch window.WindowDurationMins {
+		case 300:
+			period = "5 timer"
+		case 10080:
+			period = "Uge"
+		}
+		if !now.Before(window.ResetsAt) {
+			p.text(x, y+94, 26, true, period, white, column)
+			p.text(x, y+130, 20, false, "Afventer nye tal", muted, column)
+		} else if tall {
+			p.quotaRing(x, y+74, 148, 100-window.UsedPercent, accent)
+			p.text(x, y+266, 29, true, period, white, column)
+			p.text(x, y+300, 20, false, "Nulstilles om "+codexCountdown(window.ResetsAt.Sub(now)), muted, column)
+			p.text(x, y+330, 20, false, window.ResetsAt.In(now.Location()).Format("02/01 kl. 15:04"), muted, column)
+		} else {
+			p.quotaRing(x, y+58, 96, 100-window.UsedPercent, accent)
+			p.text(x+110, y+86, 26, true, period, white, column-110)
+			p.text(x+110, y+114, 20, false, "Nulstilles om", muted, column-110)
+			p.text(x+110, y+140, 20, false, codexCountdown(window.ResetsAt.Sub(now)), muted, column-110)
+		}
+		x += column + 32
+	}
 }
 
 func (p *painter) aiUsage(r image.Rectangle, w Widget, accent color.RGBA, usage aiUsageSnapshot, codex codexSnapshot, now time.Time) {
+	if codex.Status == "live" {
+		p.codexQuota(r, w.Title, accent, codex.Reading, usage, now)
+		return
+	}
 	title := w.Title
 	if title == "" {
 		title = "AI-FORBRUG"
@@ -637,13 +735,6 @@ func (p *painter) aiUsage(r image.Rectangle, w Widget, accent color.RGBA, usage 
 		primary, secondary = "Codex-data utilgængelige", "Åbn Codex på din computer"
 		if codex.Status == "stale" {
 			primary, secondary = "Codex · forældet", "Computeren synkroniserer ikke"
-		} else if codex.Status == "live" {
-			primary, secondary = "Codex · "+codexWindowText(codex.Reading.Primary), codexWindowText(codex.Reading.Secondary)
-			if codex.Reading.Primary == nil {
-				primary, secondary = "Codex · "+secondary, ""
-			} else if codex.Reading.Secondary != nil {
-				secondary += " · 5 t nulstilles " + codex.Reading.Primary.ResetsAt.In(now.Location()).Format("15:04")
-			}
 		}
 	}
 	x, y, limit := r.Min.X+30, r.Min.Y+24, r.Dx()-60
@@ -655,18 +746,7 @@ func (p *painter) aiUsage(r image.Rectangle, w Widget, accent color.RGBA, usage 
 	}
 	p.text(x, y+126, 52, false, primary, white, limit)
 	p.text(x, y+183, 29, false, secondary, muted, limit)
-	if codex.Status == "live" {
-		bottom := ""
-		if codex.Reading.Secondary != nil {
-			bottom = "Uge nulstilles " + codex.Reading.Secondary.ResetsAt.In(now.Location()).Format("2/1 15:04")
-		} else if codex.Reading.Primary != nil {
-			bottom = "Nulstilles " + codex.Reading.Primary.ResetsAt.In(now.Location()).Format("2/1 15:04")
-		}
-		if !usage.Reading.UpdatedAt.IsZero() {
-			bottom += " · Gateway " + usd(usage.Reading.Balance)
-		}
-		p.text(x, y+229, 23, false, strings.TrimPrefix(bottom, " · "), muted, limit)
-	} else if !usage.Reading.UpdatedAt.IsZero() {
+	if !usage.Reading.UpdatedAt.IsZero() {
 		bottom := "Gateway · " + usd(usage.Reading.Balance)
 		if codex.Status == "disconnected" {
 			bottom = "Samlet forbrug · " + usd(usage.Reading.TotalUsed)
