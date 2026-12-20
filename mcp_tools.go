@@ -58,7 +58,7 @@ func newWidgetID(widgetType string) (string, error) {
 
 func placeWidget(layout *Layout, candidate Widget) error {
 	rows := []int{1, 2}
-	if candidate.Type == "weather" {
+	if widgetTypes[candidate.Type].Header {
 		rows = []int{0}
 	}
 	for _, y := range rows {
@@ -168,7 +168,7 @@ func (e *editor) addBox(arguments []byte) (map[string]any, error) {
 	if err := decodeMCPParams(arguments, &input); err != nil {
 		return nil, err
 	}
-	if input.Type == "clock" || !widgetTypes[input.Type] {
+	if _, known := widgetTypes[input.Type]; input.Type == "clock" || !known {
 		return mcpToolError(fmt.Errorf("ukendt eller ikke-tilladt bokstype %q", input.Type)), nil
 	}
 	layout, nextRevision, err := e.updateLayout(func(layout *Layout) error {
@@ -180,7 +180,7 @@ func (e *editor) addBox(arguments []byte) (map[string]any, error) {
 				return err
 			}
 		}
-		candidate := Widget{ID: id, Type: input.Type, W: 4, H: 1, Accent: input.Accent, Title: input.Title, Lines: input.Lines, Weather: input.Weather}
+		candidate := Widget{ID: id, Type: input.Type, W: widgetTypes[input.Type].Width, H: 1, Accent: input.Accent, Title: input.Title, Lines: input.Lines, Weather: input.Weather}
 		if candidate.Accent == "" {
 			candidate.Accent = "#93efbc"
 		}

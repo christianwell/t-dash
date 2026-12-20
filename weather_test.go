@@ -22,7 +22,10 @@ func TestWeatherFetchCacheAndFailure(t *testing.T) {
 			w.Write([]byte(`{"results":[{"name":"Brobyværk","country":"Danmark","latitude":55.23251,"longitude":10.26479}]}`))
 			return
 		}
-		if r.URL.Query().Get("current") != "temperature_2m,weather_code" || r.URL.Query().Get("latitude") != "55.232510" {
+		q := r.URL.Query()
+		if q.Get("current") != "temperature_2m,weather_code" || q.Get("latitude") != "55.232510" ||
+			q.Get("hourly") != "rain,showers" || q.Get("daily") != "sunrise,sunset" || q.Get("forecast_days") != "2" ||
+			q.Get("timezone") != "Europe/Copenhagen" || q.Get("timeformat") != "unixtime" {
 			t.Errorf("wrong weather query: %s", r.URL)
 		}
 		responses++
@@ -30,7 +33,9 @@ func TestWeatherFetchCacheAndFailure(t *testing.T) {
 			w.WriteHeader(503)
 			return
 		}
-		w.Write([]byte(`{"current":{"temperature_2m":-2.6,"weather_code":71}}`))
+		w.Write([]byte(`{"current":{"temperature_2m":-2.6,"weather_code":71},
+			"hourly":{"time":[3600,7200],"rain":[0.5,null],"showers":[1,0]},
+			"daily":{"sunrise":[21600],"sunset":[64800]}}`))
 	}))
 	defer server.Close()
 	path := filepath.Join(t.TempDir(), "layout.json")
@@ -52,6 +57,16 @@ func TestWeatherFetchCacheAndFailure(t *testing.T) {
 		t.Fatal("weather refreshed more often than 15 minutes")
 	}
 	restored := newWeatherService(path)
+	f, status := forecastState(Layout{Widgets: []Widget{{Type: "weather", Weather: &location}}}, restored, time.Now())
+	if status != "live" || f == nil {
+		t.Fatal("missing cached forecast")
+	}
+	if hours := f.rainHours(time.Unix(0, 0)); len(hours) != 1 || hours[0] != 1.5 {
+		t.Fatalf("expected rain + showers until first null, got %v", hours)
+	}
+	if _, _, left := f.daylight(time.Unix(43200, 0).UTC()); left != 6*time.Hour {
+		t.Fatalf("cached daylight: %v", left)
+	}
 	if r, status := restored.state(&location); status != "live" || r == nil || r.Temperature != -2.6 {
 		t.Fatal("saved weather did not survive restart")
 	}

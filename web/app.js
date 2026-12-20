@@ -1,11 +1,12 @@
 const $ = (id) => document.getElementById(id)
-const names = { clock: 'Ur og dato', weather: 'Vejret', agenda: 'Aftaler', tasks: 'Opgaver', note: 'Noter', music: 'Musik', activity: 'Projekter', spending: 'AI-forbrug', system: 'System' }
-const symbols = { clock: '◷', weather: '☀', agenda: '▦', tasks: '✓', note: '≡', music: '♫', activity: '⌁', spending: '◈', system: '◉' }
+let registry, clockOffset
+const nowSeconds = () => Math.floor(Date.now() / 1000) + clockOffset
+const usesCalendar = (w) => ['agenda', 'nextevent'].includes(w?.type)
 const defaults = {
   clock: ['Automatisk hilsen'], weather: ['6°', 'Eksempelby · skyet'],
   agenda: ['Dialogmøde', 'Fælles aktivitet', '15 DEC', '28 JAN'], tasks: ['Skriv oplæg til mødet', 'Gennemgå noter', 'Send opfølgning'], note: ['Skriv en note', 'Den kan også vises med MCP'],
   music: ['Stille aftener', 'Demoartist · eksempel, ikke live'], activity: ['Ingen aktivitet', 'Ingen konto tilsluttet'],
-  spending: ['Ingen data', 'Ingen konto tilsluttet'], system: ['Pi-test afventer', 'Ingen live-status']
+  spending: ['Ingen data', 'Ingen konto tilsluttet'], system: ['Pi-test afventer', 'Ingen live-status'], month: [], countdown: ['ÅÅÅÅ-MM-DD']
 }
 const rowTop = [48, 432, 820], rowEnd = [405, 795, 994]
 let layout, saved, revision, selected, previewUrl, previewTimer, previewSequence = 0, messageTimer, weatherStatusToken
@@ -68,8 +69,8 @@ function check(candidate) {
     if (ids.has(w.id)) return 'To bokse har samme ID.'
     ids.add(w.id)
     if (w.type === 'clock') clocks++
-    if (w.x < 0 || w.y < 0 || w.w < (w.type === 'clock' ? 6 : 4) || w.h < 1 || w.x + w.w > 12 || w.y + w.h > 3) return 'Boksen kan ikke være der. Prøv en anden størrelse eller placering.'
-    if (['clock', 'weather'].includes(w.type) !== (w.y === 0) || (w.y === 0 && w.h !== 1)) return 'Ur og vejr skal være øverst; andre bokse skal stå nedenunder.'
+    if (w.x < 0 || w.y < 0 || w.w < registry[w.type].Width || w.h < 1 || w.x + w.w > 12 || w.y + w.h > 3) return 'Boksen kan ikke være der. Prøv en anden størrelse eller placering.'
+    if (registry[w.type].Header !== (w.y === 0) || (w.y === 0 && w.h !== 1)) return 'Ur og vejr skal være øverst; andre bokse skal stå nedenunder.'
     for (let y = w.y; y < w.y + w.h; y++) for (let x = w.x; x < w.x + w.w; x++) {
       const key = `${x}:${y}`
       if (cells.has(key)) return 'Boksene overlapper. Flyt eller gør en af dem smallere først.'
@@ -107,7 +108,7 @@ function renderHotspots() {
     const rect = box(w), button = document.createElement('button')
     button.type = 'button'
     button.className = `hotspot${w.id === selected ? ' selected' : ''}`
-    button.setAttribute('aria-label', `Vælg ${names[w.type]}`)
+    button.setAttribute('aria-label', `Vælg ${registry[w.type].Name}`)
     button.style.left = `${rect.x / 1920 * 100}%`
     button.style.top = `${rect.y / 1080 * 100}%`
     button.style.width = `${rect.width / 1920 * 100}%`
@@ -145,8 +146,8 @@ function renderList() {
     const button = document.createElement('button'), badge = document.createElement('span'), title = document.createElement('span'), meta = document.createElement('span')
     button.type = 'button'
     button.className = `widget-item${w.id === selected ? ' selected' : ''}`
-    badge.className = 'badge'; badge.textContent = symbols[w.type]
-    title.className = 'name'; title.textContent = w.title || names[w.type]
+    badge.className = 'badge'; badge.textContent = registry[w.type].Icon
+    title.className = 'name'; title.textContent = w.title || registry[w.type].Name
     meta.className = 'meta'; meta.textContent = `R${w.y + 1} · ${w.w}/12`
     button.append(badge, title, meta)
     button.addEventListener('click', () => select(w.id))
@@ -201,11 +202,11 @@ $('spotify-disconnect').addEventListener('click', async () => {
 setInterval(refreshSpotifyStatus, 5000)
 
 async function refreshCalendarStatus() {
-  if (chosen()?.type !== 'agenda') return
+  if (!usesCalendar(chosen())) return
   try {
     const res = await request('/api/calendar')
     const data = await res.json()
-    if (chosen()?.type !== 'agenda') return
+    if (!usesCalendar(chosen())) return
     const source = data.feedCount > 1 ? `${data.feedCount} kalendere` : 'Kalender'
     const labels = { live: `${source} · live`, stale: 'Gemte aftaler · mindst én kalender kunne ikke opdateres', offline: 'Kalenderen er offline · ingen gemte aftaler', loading: 'Henter kalender …', disconnected: 'Aftaleboksen viser eksempeldata' }
     $('calendar-status').textContent = labels[data.status]
@@ -330,23 +331,38 @@ function showDetails() {
   const w = chosen()
   $('details').hidden = !w
   if (!w) return
-  $('selected-name').textContent = w.title || names[w.type]
-  $('selected-type').textContent = w.type.toUpperCase()
+  const spec = registry[w.type]
+  $('selected-name').textContent = w.title || spec.Name
+  $('selected-type').textContent = spec.Category.toUpperCase()
+  $('replace').hidden = spec.Header
+  $('zone-settings').hidden = w.type !== 'worldclock'
+  $('focus-settings').hidden = w.type !== 'focus'
+  $('forecast-help').hidden = !['rain', 'sunlight'].includes(w.type)
+  if (w.type === 'worldclock') {
+    const zone = w.lines?.[0] || 'America/New_York'
+    const zones = new Set(['UTC', zone, ...(Intl.supportedValuesOf?.('timeZone') || ['America/New_York','Asia/Tokyo','Europe/London','Europe/Copenhagen'])])
+    $('zone').replaceChildren(...[...zones].sort().map(z => new Option(z.replaceAll('_', ' '), z)))
+    $('zone').value = zone
+  }
+  if (w.type === 'focus') {
+    options('duration', 1, 90, w.focus?.minutes || 25, n => `${n} min`)
+    refreshFocus()
+  }
   $('title').value = w.title || ''
   $('title').disabled = w.type === 'clock' || w.type === 'weather'
-  $('title').placeholder = names[w.type]
+  $('title').placeholder = spec.Name
   $('remove').disabled = w.type === 'clock'
   $('remove').hidden = w.type === 'clock'
   $('accent').value = w.accent
   const lines = $('lines')
   lines.replaceChildren()
-  $('calendar-settings').hidden = w.type !== 'agenda'
+  $('calendar-settings').hidden = !usesCalendar(w)
   $('weather-settings').hidden = w.type !== 'weather'
   $('spotify-settings').hidden = w.type !== 'music'
   $('activity-settings').hidden = w.type !== 'activity'
   $('usage-settings').hidden = w.type !== 'spending'
   $('system-settings').hidden = w.type !== 'system'
-  if (w.type === 'agenda') refreshCalendarStatus()
+  if (usesCalendar(w)) refreshCalendarStatus()
   if (w.type === 'music') refreshSpotifyStatus()
   if (w.type === 'activity') refreshIntegrationStatus('hackatime')
   if (w.type === 'spending') { refreshIntegrationStatus('ai-usage'); refreshCodexStatus() }
@@ -355,16 +371,18 @@ function showDetails() {
   $('weather-results').replaceChildren()
   $('weather-status').textContent = w.weather ? 'Vejrdata opdateres efter du gemmer stedet.' : 'Eksempeldata vises, indtil du vælger og gemmer et sted.'
   lines.hidden = ['system', 'activity', 'spending'].includes(w.type) || w.type === 'agenda' && calendarConnected || w.type === 'weather' && !!w.weather || w.type === 'music' && spotifyConnected
-  const lineCount = ['note', 'tasks'].includes(w.type) ? 5 : defaults[w.type].length
+  const lineCount = ['note', 'tasks'].includes(w.type) ? 5 : defaults[w.type]?.length || 0
   for (let index = 0; index < lineCount; index++) {
     const fallback = defaults[w.type][index] || ''
     const label = document.createElement('label'), input = document.createElement('input')
     input.id = `line-${index}`
     input.maxLength = 80
+    if (w.type === 'countdown') input.type = 'date'
     input.placeholder = fallback
     input.value = w.lines?.[index] || ''
     label.htmlFor = input.id
     label.textContent = w.type === 'clock' ? 'Hilsen' : w.type === 'weather' && index === 0 ? 'Temperatur' : w.type === 'agenda' ? ['Aftale 1', 'Aftale 2', 'Dato 1', 'Dato 2'][index] : `Tekst ${index + 1}`
+    if (w.type === 'countdown') label.textContent = 'Dato · tæller kalenderdage i dansk tid'
     input.addEventListener('input', () => change((draft) => {
       const active = draft.widgets.find((item) => item.id === selected)
       active.lines ||= []
@@ -374,8 +392,8 @@ function showDetails() {
     lines.append(label, input)
   }
   options('position-x', 0, 11, w.x, (n) => n + 1)
-  options('position-y', w.type === 'clock' || w.type === 'weather' ? 0 : 1, w.type === 'clock' || w.type === 'weather' ? 0 : 2, w.y, (n) => n + 1)
-  options('position-w', w.type === 'clock' ? 6 : 4, 12, w.w, (n) => `${n} kolonner`)
+  options('position-y', spec.Header ? 0 : 1, spec.Header ? 0 : 2, w.y, (n) => n + 1)
+  options('position-w', spec.Width, 12, w.w, (n) => `${n} kolonner`)
   options('position-h', 1, w.y === 2 || w.y === 0 ? 1 : 2, w.h, (n) => `${n} række${n > 1 ? 'r' : ''}`)
 }
 
@@ -393,6 +411,9 @@ function schedulePreview() {
       if (previewUrl) URL.revokeObjectURL(previewUrl)
       previewUrl = url
       $('preview-state').textContent = isDirty() ? 'Ikke gemt endnu' : 'Skærmen er opdateret'
+      if (!document.hidden && layout.widgets.some(w => w.focus?.until > nowSeconds())) {
+        previewTimer = setTimeout(schedulePreview, 1000)
+      }
     } catch (error) { if (seq === previewSequence) notice(error.message, true) }
   }, 380)
 }
@@ -401,6 +422,8 @@ async function load() {
   try {
     const res = await request('/api/layout')
     const data = await res.json()
+    registry = data.registry
+    clockOffset = data.now - Math.floor(Date.now() / 1000)
     layout = data.layout; saved = clone(layout); revision = data.revision
     undoStack.length = 0; redoStack.length = 0; historyGroup = null; syncHistory()
     htmlLogin = !!data.htmlLogin
@@ -586,14 +609,88 @@ $('remove').addEventListener('click', () => {
   selected = layout.widgets.find((item) => item.type !== 'clock')?.id
   renderList(); renderHotspots(); showDetails()
 })
-$('add').addEventListener('click', () => {
-  const type = $('add-type').value, rows = type === 'weather' ? [0] : [1, 2]
-  for (const y of rows) for (let x = 0; x <= 8; x++) {
-    const widget = { id: `${type}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, type, x, y, w: 4, h: 1, accent: '#93efbc' }
-    const next = clone(layout); next.widgets.push(widget)
-    if (!check(next)) { remember(); layout = next; selected = widget.id; syncSave(); renderList(); renderHotspots(); showDetails(); schedulePreview(); return }
+function freeWidget(type) {
+  const { Header, Width } = registry[type]
+  for (const y of Header ? [0] : [1, 2]) for (let x = 0; x <= 12 - Width; x++) {
+    const widget = { id: `${type}-${Date.now().toString(36)}`, type, x, y, w: Width, h: 1, accent: '#93efbc' }
+    if (!check({ widgets: [...layout.widgets, widget] })) return widget
   }
-  notice('Der er ikke plads. Fjern eller gør en anden boks smallere først.', true)
+}
+
+function openGallery(replace) {
+  const targets = layout.widgets.filter(w => !registry[w.type].Header)
+  const target = $('target')
+  target.replaceChildren(new Option('Tilføj på en ledig plads', ''))
+  for (const w of targets) target.add(new Option(`Udskift ${w.title || registry[w.type].Name} · række ${w.y + 1}, kolonne ${w.x + 1}`, w.id))
+  target.options[0].disabled = !Object.keys(registry).some(type => type !== 'clock' && freeWidget(type))
+  if (replace || target.options[0].disabled) target.value = targets.find(w => w.id === selected)?.id || targets[0]?.id || ''
+  $('search').value = ''
+  const categories = new Set(Object.values(registry).map(s => s.Category))
+  $('category').replaceChildren(new Option('Alle kategorier', ''), ...[...categories].sort().map(c => new Option(c, c)))
+  renderGallery()
+  $('gallery').showModal()
+}
+
+function renderGallery() {
+  const list = $('choices'), target = layout.widgets.find(w => w.id === $('target').value)
+  const query = $('search').value.trim().toLowerCase()
+  list.replaceChildren()
+  for (const [type, spec] of Object.entries(registry).sort((a,b) => a[1].Name.localeCompare(b[1].Name, 'da'))) {
+    if (type === 'clock' || type === target?.type || (target && (spec.Header || target.w < spec.Width))) continue
+    if ($('category').value && spec.Category !== $('category').value) continue
+    if (!`${spec.Name} ${spec.Hint} ${type}`.toLowerCase().includes(query)) continue
+    const widget = target ? { id: target.id, type, x: target.x, y: target.y, w: target.w, h: target.h, accent: target.accent } : freeWidget(type)
+    if (!widget) continue
+    const button = document.createElement('button')
+    button.dataset.type = type
+    const label = document.createElement('strong'), sample = document.createElement('span'), hint = document.createElement('small')
+    label.textContent = `${spec.Icon}  ${spec.Name}`
+    sample.textContent = spec.Sample
+    hint.textContent = spec.Hint
+    button.append(label, sample, hint)
+    button.onclick = () => {
+      change(draft => {
+        if (target) draft.widgets[draft.widgets.findIndex(w => w.id === target.id)] = widget
+        else draft.widgets.push(widget)
+      })
+      $('gallery').close()
+      if (selected !== widget.id) select(widget.id)
+      $('details').scrollIntoView({ block: 'nearest' })
+    }
+    list.append(button)
+  }
+  if (!list.childElementCount) list.textContent = 'Ingen match på denne plads. Prøv en anden placering eller søgning.'
+}
+$('add').onclick = () => openGallery(false)
+$('replace').onclick = () => openGallery(true)
+$('close-gallery').onclick = () => $('gallery').close()
+for (const id of ['search', 'category', 'target']) $(id).oninput = renderGallery
+$('zone').onchange = () => change(draft => { draft.widgets.find(w => w.id === selected).lines = [$('zone').value] })
+
+function refreshFocus() {
+  const f = chosen().focus
+  const left = f?.until - nowSeconds()
+  $('duration').disabled = left > 0 || !!f?.remaining
+  $('toggle-focus').textContent = left > 0 ? `Pause · ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}` : f?.remaining ? 'Fortsæt' : f?.until ? 'Start igen' : 'Start'
+}
+function setFocus(toggle) {
+  change(draft => {
+    const w = draft.widgets.find(w => w.id === selected), previous = w.focus
+    const minutes = Number($('duration').value), now = nowSeconds()
+    w.focus = { minutes }
+    if (!toggle) return
+    if (previous?.until > now) w.focus.remaining = previous.until - now
+    else w.focus.until = now + (previous?.remaining || minutes * 60)
+  })
+}
+$('duration').onchange = $('clear-focus').onclick = () => setFocus(false)
+$('toggle-focus').onclick = () => setFocus(true)
+setInterval(() => {
+  if (!layout || document.hidden) return
+  if (chosen()?.type === 'focus') refreshFocus()
+}, 1000)
+document.addEventListener('visibilitychange', () => {
+  if (layout && !document.hidden) schedulePreview()
 })
 $('save').addEventListener('click', async () => {
   const submitted = clone(layout)

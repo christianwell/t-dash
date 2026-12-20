@@ -66,6 +66,65 @@ func TestRejectTrailingJSON(t *testing.T) {
 	}
 }
 
+func TestWidgetSettings(t *testing.T) {
+	l := sample(t)
+	w := &l.Widgets[3]
+	for _, tc := range []struct {
+		kind  string
+		lines []string
+		focus *FocusTimer
+		valid bool
+	}{
+		{"worldclock", []string{"Asia/Kathmandu"}, nil, true},
+		{"worldclock", []string{"Bad/Zone"}, nil, false},
+		{"focus", nil, &FocusTimer{Minutes: 1, Remaining: 60}, true},
+		{"focus", nil, &FocusTimer{Minutes: 1, Remaining: 61}, false},
+		{"focus", nil, &FocusTimer{Minutes: 25, Remaining: 8, Until: 1000}, false},
+		{"note", nil, &FocusTimer{Minutes: 25}, false},
+	} {
+		w.Type, w.Lines, w.Focus = tc.kind, tc.lines, tc.focus
+		if err := l.validate(); (err == nil) != tc.valid {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}
+
+func TestCountdownDates(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Copenhagen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ now, date, want string }{
+		{"2026-03-28T23:30:00", "2026-03-30", "2 dage"},
+		{"2026-10-24T23:30:00", "2026-10-26", "2 dage"},
+		{"2026-12-31T23:59:00", "2027-01-01", "I morgen"},
+		{"2027-01-01T00:01:00", "2027-01-01", "I dag"},
+		{"2027-01-02T00:01:00", "2027-01-01", "For 1 dag siden"},
+		{"2027-01-03T00:01:00", "2027-01-01", "For 2 dage siden"},
+		{"2028-02-28T12:00:00", "2028-03-01", "2 dage"},
+		{"2026-12-20T12:00:00", "", "Vælg en dato"},
+	} {
+		now, err := time.ParseInLocation("2006-01-02T15:04:05", tc.now, loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := Widget{Type: "countdown", Lines: []string{tc.date}}
+		if got, _ := countdownText(w, now); got != tc.want {
+			t.Errorf("%s to %s: got %q, want %q", tc.now, tc.date, got, tc.want)
+		}
+	}
+	for _, date := range []string{"", "2028-02-29", "2027-02-29", "tomorrow", "2026-2-01"} {
+		l := sample(t)
+		l.Widgets[2].Type = "month"
+		l.Widgets[3].Type = "countdown"
+		l.Widgets[3].Lines = []string{date}
+		valid := date == "" || date == "2028-02-29"
+		if err := l.validate(); (err == nil) != valid {
+			t.Errorf("date %q: valid=%v, error=%v", date, valid, err)
+		}
+	}
+}
+
 func TestMoveWidgetAndRenderDanish(t *testing.T) {
 	l := sample(t)
 	before := bounds(l.Widgets[2])

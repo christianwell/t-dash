@@ -184,6 +184,9 @@ func main() {
 		weatherTag := ""
 		hasCompactMusic := false
 		for _, widget := range layout.Widgets {
+			if f := widget.Focus; f != nil && f.Until >= now.Unix() {
+				lastMinute = ""
+			}
 			if widget.Type == "music" && widget.H == 1 {
 				hasCompactMusic = true
 			}

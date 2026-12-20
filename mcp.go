@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -200,6 +201,13 @@ func toolSchema(properties map[string]any, required ...string) map[string]any {
 }
 
 func dashboardTools() []map[string]any {
+	var types []string
+	for name := range widgetTypes {
+		if name != "clock" {
+			types = append(types, name)
+		}
+	}
+	sort.Strings(types)
 	id := map[string]any{"type": "string", "description": "Widget ID from dashboard_status"}
 	widgetID := map[string]any{"type": "string", "description": "Optional widget ID when more than one box of this type exists"}
 	text := map[string]any{"type": "string", "minLength": 1, "maxLength": 80}
@@ -212,10 +220,10 @@ func dashboardTools() []map[string]any {
 		},
 		{
 			"name": "dashboard_add_box", "title": "Create a dashboard box",
-			"description": "Use this to create a completely new weather, agenda, tasks, note, music, activity, spending or system box. Omit all bounds for automatic 4-column placement, or provide x, y, w and h together. Customize the title, lines, accent and optional weather location.",
+			"description": "Create a dashboard box. Omit all bounds for automatic placement or provide x, y, w and h together. For countdown use lines[0] as YYYY-MM-DD; for worldclock use an IANA zone. Rain and sunlight use the weather box location. Start focus from the editor.",
 			"inputSchema": toolSchema(map[string]any{
 				"id":    map[string]any{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$", "description": "Optional stable unique ID; generated when omitted"},
-				"type":  map[string]any{"type": "string", "enum": []string{"weather", "agenda", "tasks", "note", "music", "activity", "spending", "system"}},
+				"type":  map[string]any{"type": "string", "enum": types},
 				"title": map[string]any{"type": "string", "maxLength": 48}, "lines": map[string]any{"type": "array", "maxItems": 5, "items": text},
 				"accent": map[string]any{"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "default": "#93efbc"},
 				"x":      map[string]any{"type": "integer", "minimum": 0, "maximum": 11}, "y": map[string]any{"type": "integer", "minimum": 0, "maximum": 2},

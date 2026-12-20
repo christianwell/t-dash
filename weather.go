@@ -27,6 +27,12 @@ type WeatherReading struct {
 	Temperature float64         `json:"temperature"`
 	Code        int             `json:"code"`
 	UpdatedAt   time.Time       `json:"updatedAt"`
+	forecast    *weatherForecast
+}
+
+type weatherCache struct {
+	WeatherReading
+	Forecast *weatherForecast `json:"forecast,omitempty"`
 }
 
 type weatherService struct {
@@ -49,9 +55,10 @@ func newWeatherService(configPath string) *weatherService {
 		cachePath:   configPath + ".weather.json",
 	}
 	if data, err := os.ReadFile(s.cachePath); err == nil {
-		var cached WeatherReading
+		var cached weatherCache
 		if json.Unmarshal(data, &cached) == nil && cached.Location.validate() == nil && !cached.UpdatedAt.IsZero() && !math.IsNaN(cached.Temperature) && !math.IsInf(cached.Temperature, 0) {
-			s.reading = &cached
+			cached.forecast = cached.Forecast
+			s.reading = &cached.WeatherReading
 		}
 	}
 	return s
@@ -112,7 +119,7 @@ func (s *weatherService) run(ctx context.Context, configPath string) {
 func (s *weatherService) refresh(ctx context.Context, location WeatherLocation) {
 	key := weatherKey(location)
 	s.mu.Lock()
-	if key == s.lastKey && time.Since(s.lastAttempt) < time.Minute || s.lastError == "" && s.reading != nil && weatherKey(s.reading.Location) == key && time.Since(s.reading.UpdatedAt) < 15*time.Minute {
+	if key == s.lastKey && time.Since(s.lastAttempt) < time.Minute || s.lastError == "" && s.reading != nil && s.reading.forecast != nil && weatherKey(s.reading.Location) == key && time.Since(s.reading.UpdatedAt) < 15*time.Minute {
 		s.mu.Unlock()
 		return
 	}
@@ -127,9 +134,14 @@ func (s *weatherService) refresh(ctx context.Context, location WeatherLocation) 
 	query.Set("latitude", strconv.FormatFloat(location.Latitude, 'f', 6, 64))
 	query.Set("longitude", strconv.FormatFloat(location.Longitude, 'f', 6, 64))
 	query.Set("current", "temperature_2m,weather_code")
-	query.Set("forecast_days", "1")
+	query.Set("hourly", "rain,showers")
+	query.Set("daily", "sunrise,sunset")
+	query.Set("timeformat", "unixtime")
+	query.Set("timezone", "Europe/Copenhagen")
+	query.Set("forecast_days", "2")
 	u.RawQuery = query.Encode()
 	var result struct {
+		weatherForecast
 		Current struct {
 			Temperature *float64 `json:"temperature_2m"`
 			Code        *int     `json:"weather_code"`
@@ -140,14 +152,16 @@ func (s *weatherService) refresh(ctx context.Context, location WeatherLocation) 
 		err = errors.New("invalid forecast")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err != nil {
 		s.lastError = err.Error()
+		s.mu.Unlock()
 		return
 	}
 	reading := &WeatherReading{Location: location, Temperature: *result.Current.Temperature, Code: *result.Current.Code, UpdatedAt: time.Now().UTC()}
+	reading.forecast = &result.weatherForecast
 	s.reading, s.lastError = reading, ""
-	if data, err := json.Marshal(reading); err == nil {
+	s.mu.Unlock()
+	if data, err := json.Marshal(weatherCache{*reading, reading.forecast}); err == nil {
 		_ = atomicFile(s.cachePath, append(data, '\n'))
 	}
 }

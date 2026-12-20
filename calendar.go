@@ -105,6 +105,10 @@ func calendarURL(raw string) (string, error) {
 }
 
 func (s *calendarService) snapshot(now time.Time) ([]CalendarEvent, string) {
+	return s.upcoming(now, false)
+}
+
+func (s *calendarService) upcoming(now time.Time, timedOnly bool) ([]CalendarEvent, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.cache.Feeds) == 0 {
@@ -134,6 +138,9 @@ func (s *calendarService) snapshot(now time.Time) ([]CalendarEvent, string) {
 	events := make([]CalendarEvent, 0, 2)
 	seen := map[string]bool{}
 	for _, event := range all {
+		if timedOnly && (event.AllDay || !event.Start.After(now)) {
+			continue
+		}
 		key := event.ID + "@" + event.Start.UTC().Format(time.RFC3339Nano)
 		if event.ID == "" {
 			key = event.Title + key
@@ -235,7 +242,7 @@ func (s *calendarService) run(ctx context.Context, configPath string) {
 	for {
 		if layout, err := loadLayout(configPath); err == nil {
 			for _, widget := range layout.Widgets {
-				if widget.Type == "agenda" {
+				if widget.Type == "agenda" || widget.Type == "nextevent" {
 					s.refresh(ctx)
 					break
 				}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -23,6 +24,13 @@ type Widget struct {
 	Title   string           `json:"title,omitempty"`
 	Lines   []string         `json:"lines,omitempty"`
 	Weather *WeatherLocation `json:"weather,omitempty"`
+	Focus   *FocusTimer      `json:"focus,omitempty"`
+}
+
+type FocusTimer struct {
+	Minutes   int   `json:"minutes"`
+	Until     int64 `json:"until,omitempty"`
+	Remaining int   `json:"remaining,omitempty"`
 }
 
 type Layout struct {
@@ -32,9 +40,29 @@ type Layout struct {
 
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
-var widgetTypes = map[string]bool{
-	"clock": true, "weather": true, "agenda": true, "tasks": true, "note": true,
-	"music": true, "activity": true, "spending": true, "system": true,
+type widgetSpec struct {
+	Name, Icon, Category, Sample, Hint string
+	Width                              int
+	Header                             bool
+}
+
+var widgetTypes = map[string]widgetSpec{
+	"clock":      {"Ur og dato", "◷", "Tid", "07:42", "Fast på skærmen", 6, true},
+	"weather":    {"Vejret", "☀", "Vejr", "8° · Skyet", "Vælg sted · Open-Meteo", 4, true},
+	"rain":       {"Regnudsigt", "☂", "Vejr", "Regn kl. 14", "Bruger stedet fra Vejret", 4, false},
+	"sunlight":   {"Dagslys", "☼", "Vejr", "↑ 07:24   ↓ 17:38", "Bruger stedet fra Vejret", 4, false},
+	"nextevent":  {"Næste aftale", "◴", "Plan", "Om 42 min", "Google Kalender eller AULA", 4, false},
+	"worldclock": {"Verdensur", "◎", "Tid", "13:42 · Tokyo", "Vælg tidszone", 4, false},
+	"focus":      {"Fokusur", "◷", "Tid", "25:00", "Fokus og pauser fra mobilen", 4, false},
+	"agenda":     {"Aftaler", "▦", "Plan", "09:00   Møde", "Google Kalender eller AULA", 4, false},
+	"tasks":      {"Opgaver", "✓", "Plan", "✓   Køb ind", "Op til fem opgaver", 4, false},
+	"note":       {"Noter", "≡", "Plan", "Husk nøgler", "Din egen tekst", 4, false},
+	"month":      {"Månedskalender", "▦", "Plan", "12  13  14  15  16", "Denne måned", 4, false},
+	"countdown":  {"Nedtælling", "◴", "Tid", "12 dage", "Vælg en dato", 4, false},
+	"music":      {"Musik", "♫", "Medier", "▶   Nu spiller", "Spotify", 4, false},
+	"activity":   {"Projekter", "⌁", "Teknik", "2 t 34 min", "Hackatime", 4, false},
+	"spending":   {"AI-forbrug", "◈", "Teknik", "72 % tilbage", "Codex eller Token Pass", 4, false},
+	"system":     {"System", "◉", "Teknik", "48 °C", "Status fra din Pi", 4, false},
 }
 
 func loadLayout(path string) (Layout, error) {
@@ -70,7 +98,8 @@ func (l Layout) validate() error {
 	var occupied [3][12]bool
 	clocks := 0
 	for _, w := range l.Widgets {
-		if !widgetTypes[w.Type] || w.ID == "" || ids[w.ID] {
+		spec, known := widgetTypes[w.Type]
+		if !known || w.ID == "" || ids[w.ID] {
 			return fmt.Errorf("invalid widget type or duplicate/empty id: %q", w.ID)
 		}
 		ids[w.ID] = true
@@ -80,12 +109,18 @@ func (l Layout) validate() error {
 		if w.Type == "clock" {
 			clocks++
 		}
-		if (w.Type == "clock" || w.Type == "weather") != (w.Y == 0) || (w.Y == 0 && w.H != 1) {
+		if spec.Header != (w.Y == 0) || (w.Y == 0 && w.H != 1) {
 			return fmt.Errorf("widget %q belongs in a different row", w.ID)
 		}
-		minimum := 4
-		if w.Type == "clock" {
-			minimum = 6
+		minimum := spec.Width
+		if f := w.Focus; f != nil && (w.Type != "focus" || f.Minutes < 1 || f.Minutes > 90 || f.Until < 0 || f.Until > 253402300799 || f.Remaining < 0 || f.Remaining > f.Minutes*60 || f.Until != 0 && f.Remaining != 0) {
+			return fmt.Errorf("invalid focus timer for %q", w.ID)
+		}
+		if w.Type == "worldclock" && len(w.Lines) > 0 {
+			zone := w.Lines[0]
+			if _, err := time.LoadLocation(zone); err != nil || zone == "Local" || zone == "" {
+				return fmt.Errorf("invalid time zone for %q", w.ID)
+			}
 		}
 		if w.W < minimum {
 			return fmt.Errorf("widget %q needs at least %d columns for readable text", w.ID, minimum)
@@ -96,6 +131,11 @@ func (l Layout) validate() error {
 		if w.Weather != nil {
 			if w.Type != "weather" || w.Weather.validate() != nil {
 				return fmt.Errorf("widget %q has invalid weather location", w.ID)
+			}
+		}
+		if w.Type == "countdown" && len(w.Lines) > 0 && w.Lines[0] != "" {
+			if _, err := time.Parse("2006-01-02", w.Lines[0]); err != nil {
+				return fmt.Errorf("widget %q needs a countdown date in YYYY-MM-DD format", w.ID)
 			}
 		}
 		if utf8.RuneCountInString(w.Title) > 48 || len(w.Lines) > 5 || strings.ContainsAny(w.Title, "\r\n\x00") {

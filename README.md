@@ -24,6 +24,18 @@ Tap a box on the preview or in the list, drag it to a free position, or change i
 
 Select **Vejret**, search for a place and select one of the matches, then save. The Pi fetches current temperature and conditions from [Open-Meteo](https://open-meteo.com/) every 15 minutes after a successful fetch, retrying once a minute on failures. The provider receives the selected coordinates; no key is needed. Weather is cached privately beside the layout (`config/local.json.weather.json`) across restarts. A failed fetch leaves the last reading visible and labels it **FORÆLDET**, while a first fetch with no connection shows **OFFLINE** rather than invented numbers. **Brug eksempeldata i stedet** switches that card back to demo mode. Open-Meteo data are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); attribution appears beside live weather on the TV and as a link in the editor. The free API is for non-commercial use.
 
+### Widget gallery
+
+Open **Åbn boksgalleri** to search or filter by category. The placement menu offers free space when available, otherwise it names the box to replace. **Udskift denne boks** keeps the selected position, size and accent. Undo restores the old contents. Save to apply changes to the TV.
+
+**Regnudsigt** (`rain`) and **Dagslys** (`sunlight`) share the location in **Vejret**. **Næste aftale** (`nextevent`) uses the connected calendars and skips all-day and ongoing events. Without setup these cards show labeled examples. For **Verdensur** (`worldclock`), choose a time zone or set `lines[0]` to an IANA name such as `Asia/Tokyo`. **Fokusur** (`focus`) defaults to 25 minutes. Choose 1–90 minutes, start, pause, resume or reset, then save. The countdown starts at the button press and continues after closing the editor once saved.
+
+### Offline calendar and countdown
+
+Choose **Månedskalender** or **Nedtælling** in the gallery. Both work offline and use the dashboard's Copenhagen date. The calendar starts on Monday and highlights today; in the compact bottom row it shows the current week and ISO week number instead of the full month. It does not display calendar-feed events; use **Aftaler** for those.
+
+For a countdown, set the heading to the event name and choose its date. It counts calendar days, including across daylight-saving changes, shows **I morgen** and **I dag** near the date, then shows how many days have passed. An unset date shows **Vælg en dato**. In JSON or MCP, use type `month` or `countdown`; the countdown date is `lines[0]` in `YYYY-MM-DD` format. Existing layouts and the demo layout are unchanged.
+
 ## HTML login and Cloudflare Tunnel
 
 For a public dashboard such as `https://dash-t.christianwell.xyz`, enable DashboardOS's own HTML username/password login. It uses bcrypt, a secure HttpOnly SameSite session cookie, generic login errors, and a 30-second pause after five failed attempts. The editor and its writes remain protected, and **Log ud** destroys the session. Sessions last until logout or a DashboardOS restart. Enabling this mode disables the pairing-code endpoint.

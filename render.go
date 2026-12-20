@@ -155,6 +155,14 @@ func (p *painter) renderWithServices(layout Layout, now time.Time, services rend
 		switch w.Type {
 		case "clock":
 			p.clock(r, now, w, accent)
+		case "month":
+			p.month(r, now, w, accent)
+		case "countdown":
+			p.countdown(r, now, w, accent)
+		case "rain", "sunlight":
+			p.forecast(r, now, w, accent, layout, services.weather)
+		case "nextevent", "worldclock", "focus":
+			p.timeCard(r, now, w, accent, services.calendar)
 		case "weather":
 			var reading *WeatherReading
 			status := "demo"
@@ -753,6 +761,91 @@ func (p *painter) aiUsage(r image.Rectangle, w Widget, accent color.RGBA, usage 
 		}
 		p.text(x, y+229, 23, false, bottom, muted, limit)
 	}
+}
+
+func (p *painter) month(r image.Rectangle, now time.Time, w Widget, accent color.RGBA) {
+	p.rounded(r, 20, card)
+	x, y, limit := r.Min.X+30, r.Min.Y, r.Dx()-60
+	compact := r.Dy() <= 200
+	month := []string{"januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober", "november", "december"}[now.Month()-1]
+	_, week := now.ISOWeek()
+	title := fmt.Sprintf("%s %d", month, now.Year())
+	if compact {
+		title = fmt.Sprintf("%s · uge %d", month, week)
+	}
+	if w.Title != "" {
+		title = w.Title + " · " + title
+	}
+	headerY, dayY, step := 53, 132, 35
+	first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	offset := (int(first.Weekday()) + 6) % 7
+	count := first.AddDate(0, 1, -1).Day()
+	if compact {
+		headerY, dayY = 37, 123
+		first = now.AddDate(0, 0, -(int(now.Weekday())+6)%7)
+		offset, count = 0, 7
+	}
+	p.text(x, y+headerY, 23, false, strings.ToUpper(title), accent, limit)
+	cell := limit / 7
+	for i, day := range []string{"MA", "TI", "ON", "TO", "FR", "LØ", "SØ"} {
+		p.text(x+i*cell+8, y+dayY-37, 20, false, day, muted, cell-8)
+	}
+	for i := 0; i < count; i++ {
+		date := first.AddDate(0, 0, i)
+		col, row := (offset+i)%7, (offset+i)/7
+		dx, dy := x+col*cell, y+dayY+row*step
+		ink := white
+		if date.Day() == now.Day() && date.Month() == now.Month() && date.Year() == now.Year() {
+			p.rounded(image.Rect(dx, dy-27, dx+cell-6, dy+7), 8, accent)
+			ink = background
+		} else if date.Month() != now.Month() {
+			ink = muted
+		}
+		p.text(dx+8, dy, 23, false, fmt.Sprint(date.Day()), ink, cell-12)
+	}
+}
+
+func countdownText(w Widget, now time.Time) (string, string) {
+	date := widgetLine(w, 0, "")
+	if date == "" {
+		return "Vælg en dato", "Indstil datoen i editoren"
+	}
+	target, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return "Ugyldig dato", "Brug ÅÅÅÅ-MM-DD"
+	}
+	// Compare civil dates in UTC so a 23- or 25-hour Copenhagen day still counts as one day.
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	days := (target.Unix() - today.Unix()) / 86400
+	label := "I dag"
+	switch {
+	case days == 1:
+		label = "I morgen"
+	case days > 1:
+		label = fmt.Sprintf("%d dage", days)
+	case days == -1:
+		label = "For 1 dag siden"
+	case days < -1:
+		label = fmt.Sprintf("For %d dage siden", -days)
+	}
+	return label, target.Format("02.01.2006")
+}
+
+func (p *painter) countdown(r image.Rectangle, now time.Time, w Widget, accent color.RGBA) {
+	p.rounded(r, 20, card)
+	x, y, limit := r.Min.X+30, r.Min.Y, r.Dx()-60
+	title := w.Title
+	if title == "" {
+		title = "Nedtælling"
+	}
+	label, date := countdownText(w, now)
+	valueY, dateY, size := 180, 240, 52
+	if r.Dy() <= 200 {
+		valueY, dateY, size = 102, 144, 34
+	}
+	p.text(x, y+43, 23, false, strings.ToUpper(title), accent, limit)
+	p.text(x, y+valueY, size, true, label, white, limit)
+	p.text(x, y+dateY, 26, false, date, muted, limit)
 }
 
 func (p *painter) widget(r image.Rectangle, w Widget, accent color.RGBA) {

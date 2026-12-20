@@ -692,7 +692,7 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				apiError(w, 500, "kunne ikke læse layout")
 				return
 			}
-			writeJSON(w, 200, map[string]any{"layout": layout, "revision": currentRevision, "htmlLogin": e.login != nil})
+			writeJSON(w, 200, map[string]any{"layout": layout, "revision": currentRevision, "htmlLogin": e.login != nil, "registry": widgetTypes, "now": time.Now().Unix()})
 		case http.MethodPut:
 			var input struct {
 				Layout   Layout `json:"layout"`

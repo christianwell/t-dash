@@ -45,6 +45,7 @@
 
       <aside class="inspector" aria-label="Rediger bokse">
         <div class="section-heading"><div><span class="eyebrow">02 / DINE BOKSE</span><h2>Indstillinger</h2></div><span id="count" class="pill">6 bokse</span></div>
+        <button id="add" class="primary" type="button">Åbn boksgalleri <span>＋</span></button>
         <div id="widget-list" class="widget-list" aria-label="Bokse"></div>
         <div id="details" class="details">
           <div class="details-heading"><div><span class="eyebrow">VALGT BOKS</span><h3 id="selected-name">Vælg en boks</h3></div><span id="selected-type" class="pill"></span></div>
@@ -97,13 +98,26 @@
           <div id="system-settings" class="weather-settings" hidden>
             <p class="weather-status">Systemboksen viser live temperatur, hukommelse, belastning og oppetid fra selve Pi’en. Der er ingen demotekst at redigere.</p>
           </div>
+          <div id="zone-settings" hidden><label for="zone">Tidszone</label><select id="zone"></select></div>
+          <div id="focus-settings" hidden>
+            <label for="duration">Varighed</label><select id="duration"></select>
+            <div class="actions"><button id="toggle-focus" class="primary" type="button"></button><button id="clear-focus" class="subtle" type="button">Nulstil</button></div>
+            <p class="weather-status">Gem ændringen for at vise uret på TV’et.</p>
+          </div>
+          <p id="forecast-help" class="weather-status" hidden>Vælg et sted i Vejret for at hente prognosen fra Open-Meteo.</p>
           <div id="lines" class="lines"></div>
           <div class="fields"><div><label for="position-x">Kolonne</label><select id="position-x"></select></div><div><label for="position-y">Række</label><select id="position-y"></select></div><div><label for="position-w">Bredde</label><select id="position-w"></select></div><div><label for="position-h">Højde</label><select id="position-h"></select></div></div>
           <div class="color-row"><div><label for="accent">Accentfarve</label><span class="hint">Detaljer og status</span></div><input id="accent" type="color" value="#93efbc"></div>
           <div class="swatches"><button type="button" data-color="#93efbc" aria-label="Mint" title="Mint"></button><button type="button" data-color="#8da6f4" aria-label="Blå" title="Blå"></button><button type="button" data-color="#e3a986" aria-label="Varm" title="Varm"></button></div>
+          <button id="replace" class="subtle" type="button">Udskift denne boks</button>
           <button id="remove" class="remove" type="button">Fjern denne boks <span aria-hidden="true">×</span></button>
         </div>
-        <div class="add-row"><div><span class="eyebrow">MERE PÅ SKÆRMEN</span><h3>Tilføj en boks</h3></div><div class="add-controls"><select id="add-type" aria-label="Type boks"><option value="agenda">Aftaler</option><option value="tasks">Opgaver</option><option value="note">Noter</option><option value="music">Musik</option><option value="activity">Projekter</option><option value="spending">AI-forbrug</option><option value="system">System</option><option value="weather">Vejr</option></select><button id="add" type="button" aria-label="Tilføj boks">+</button></div></div>
+        <dialog id="gallery" aria-labelledby="gallery-title">
+          <div class="section-heading"><div><span class="eyebrow">DASHBOARDOS / EKSEMPLER</span><h2 id="gallery-title">Boksgalleri</h2></div><button class="subtle" id="close-gallery" type="button">Luk ×</button></div>
+          <select id="target" aria-label="Placering"></select>
+          <div class="filters"><input id="search" type="search" placeholder="Søg i bokse" aria-label="Søg i bokse"><select id="category" aria-label="Kategori"></select></div>
+          <div id="choices"></div>
+        </dialog>
         <div class="tv-row">
           <div><span class="eyebrow">TV / HDMI-CEC</span><h3>Tænd, sluk og hold vågen</h3><p id="tv-status" class="weather-status" role="status">Henter TV-status …</p></div>
           <label class="toggle-row" for="tv-enabled"><input id="tv-enabled" type="checkbox"><span>Brug daglig tænd/sluk-plan</span></label>
