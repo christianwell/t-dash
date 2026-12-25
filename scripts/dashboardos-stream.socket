@@ -1,0 +1,9 @@
+[Unit]
+Description=Private DashboardOS TV socket
+
+[Socket]
+ListenStream=%h/.local/state/dashboardos/link/tv.sock
+SocketMode=0600
+Accept=yes
+MaxConnections=8
+RemoveOnStop=yes

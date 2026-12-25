@@ -33,6 +33,7 @@ func main() {
 	listen := flag.String("listen", "", "serve paired phone editor on this address, e.g. 0.0.0.0:8080")
 	authFile := flag.String("auth-file", os.Getenv("DASHBOARDOS_AUTH_FILE"), "private username:bcrypt file for HTML login (HTTPS required)")
 	publicURL := flag.String("public-url", os.Getenv("DASHBOARDOS_PUBLIC_URL"), "public HTTPS origin for OAuth MCP, e.g. https://dash-t.example.com")
+	link := os.Getenv("DASHBOARDOS_TV_LINK")
 	spotifyClientID := flag.String("spotify-client-id", os.Getenv("DASHBOARDOS_SPOTIFY_CLIENT_ID"), "Spotify developer app client ID for read-only now playing")
 	updateKey := flag.String("update-key", "", "trusted Ed25519 release public key PEM (required for signed updates)")
 	managedUpdate := flag.Bool("managed-update", false, "allow paired editor to stage verified updates (requires dashboardos-update.path)")
@@ -41,6 +42,9 @@ func main() {
 	installDir := flag.String("install-dir", "/opt/dashboardos", "root-owned managed installation")
 	showVersion := flag.Bool("version", false, "print the built version and exit")
 	flag.Parse()
+	if link != "" && (*device != "" || *listen == "" || *authFile == "" || *publicURL == "") {
+		log.Fatal("TV link requires an editor-only HTTPS login and public URL")
+	}
 	if *showVersion {
 		fmt.Println(buildVersion)
 		return
@@ -76,13 +80,15 @@ func main() {
 	hackatime := newHackatimeService(*config)
 	usage := newAIUsageService(*config)
 	codex := newCodexService(*config)
-	liveServices := renderServices{weather: weather, spotify: spotify, calendar: calendar, system: system, hackatime: hackatime, usage: usage, codex: codex}
+	dc := newDCService(*config)
+	liveServices := renderServices{dc: dc, weather: weather, spotify: spotify, calendar: calendar, system: system, hackatime: hackatime, usage: usage, codex: codex}
 	updates := newUpdater(*config, *updateKey)
 	updates.managed = *managedUpdate
 	tv := newTVService(*config, *cecDevice, location)
-	if *listen != "" || *device != "" {
+	if link == "" && (*listen != "" || *device != "") {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		dc.ctx = ctx
 		go weather.run(ctx, *config)
 		go spotify.run(ctx, *config)
 		go calendar.run(ctx, *config)
@@ -97,7 +103,11 @@ func main() {
 			log.Fatal(err)
 		}
 		e.hackatime, e.usage, e.codex = hackatime, usage, codex
+		e.dc = dc
 		e.tv = tv
+		if link != "" {
+			e.link = newTVLink(link)
+		}
 		if *authFile != "" {
 			e.login, err = loadLoginService(*authFile)
 			if err != nil {
@@ -169,6 +179,7 @@ func main() {
 	var lastSpotify string
 	var lastCalendar string
 	var lastIntegrations string
+	var lastSlot [36]int
 	for {
 		info, err := os.Stat(*config)
 		if err == nil && !info.ModTime().Equal(lastConfig) {
@@ -183,12 +194,21 @@ func main() {
 		now := time.Now().In(location)
 		weatherTag := ""
 		hasCompactMusic := false
-		for _, widget := range layout.Widgets {
+		for i, card := range layout.Widgets {
+			widget, slot := liveServices.visible(card, layout, now)
+			if slot != lastSlot[i] {
+				lastSlot[i] = slot
+				lastMinute = ""
+			}
 			if f := widget.Focus; f != nil && f.Until >= now.Unix() {
 				lastMinute = ""
 			}
 			if widget.Type == "music" && widget.H == 1 {
 				hasCompactMusic = true
+			}
+			if widget.Type == "dcmap" || widget.Type == "dcrealty" {
+				data, status := dc.snapshot(widget.Type, now)
+				weatherTag += status + data.Updated.String()
 			}
 			if widget.Weather != nil {
 				reading, status := weather.state(widget.Weather)

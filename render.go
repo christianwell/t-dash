@@ -133,6 +133,7 @@ func bounds(w Widget) image.Rectangle {
 }
 
 type renderServices struct {
+	dc        *dcService
 	weather   *weatherService
 	spotify   *spotifyService
 	calendar  *calendarService
@@ -150,6 +151,7 @@ func (p *painter) renderWithServices(layout Layout, now time.Time, services rend
 	p.rect(p.img.Bounds(), background)
 	p.text(64, 1050, 23, false, "DashboardOS · Live data mærkes LIVE · Demodata kan redigeres", muted, 1300)
 	for _, w := range layout.Widgets {
+		w, _ = services.visible(w, layout, now)
 		r := bounds(w)
 		accent := parseColor(w.Accent)
 		switch w.Type {
@@ -159,9 +161,11 @@ func (p *painter) renderWithServices(layout Layout, now time.Time, services rend
 			p.month(r, now, w, accent)
 		case "countdown":
 			p.countdown(r, now, w, accent)
+		case "dcmap", "dcrealty":
+			p.dcCard(r, now, w, accent, services.dc)
 		case "rain", "sunlight":
 			p.forecast(r, now, w, accent, layout, services.weather)
-		case "nextevent", "worldclock", "focus":
+		case "nextevent", "worldclock", "focus", "weekend":
 			p.timeCard(r, now, w, accent, services.calendar)
 		case "weather":
 			var reading *WeatherReading

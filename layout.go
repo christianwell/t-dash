@@ -14,17 +14,50 @@ import (
 )
 
 type Widget struct {
-	ID      string           `json:"id"`
-	Type    string           `json:"type"`
-	X       int              `json:"x"`
-	Y       int              `json:"y"`
-	W       int              `json:"w"`
-	H       int              `json:"h"`
-	Accent  string           `json:"accent"`
-	Title   string           `json:"title,omitempty"`
-	Lines   []string         `json:"lines,omitempty"`
-	Weather *WeatherLocation `json:"weather,omitempty"`
-	Focus   *FocusTimer      `json:"focus,omitempty"`
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	X        int              `json:"x"`
+	Y        int              `json:"y"`
+	W        int              `json:"w"`
+	H        int              `json:"h"`
+	Accent   string           `json:"accent"`
+	Title    string           `json:"title,omitempty"`
+	Lines    []string         `json:"lines,omitempty"`
+	Weather  *WeatherLocation `json:"weather,omitempty"`
+	Focus    *FocusTimer      `json:"focus,omitempty"`
+	Rotation *Rotation        `json:"rotation,omitempty"`
+}
+
+type Rotation struct {
+	Seconds  int            `json:"seconds"`
+	Disabled bool           `json:"disabled,omitempty"`
+	Items    []RotationItem `json:"items"`
+}
+
+type RotationItem struct {
+	Type  string      `json:"type"`
+	Title string      `json:"title,omitempty"`
+	Lines []string    `json:"lines,omitempty"`
+	Focus *FocusTimer `json:"focus,omitempty"`
+}
+
+func (w Widget) uses(kind string) bool {
+	if w.Type == kind {
+		return true
+	}
+	if w.Rotation != nil && !w.Rotation.Disabled {
+		for _, item := range w.Rotation.Items {
+			if item.Type == kind {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w Widget) alternate(item RotationItem) Widget {
+	w.Type, w.Title, w.Lines, w.Focus, w.Rotation = item.Type, item.Title, item.Lines, item.Focus, nil
+	return w
 }
 
 type FocusTimer struct {
@@ -49,6 +82,9 @@ type widgetSpec struct {
 var widgetTypes = map[string]widgetSpec{
 	"clock":      {"Ur og dato", "◷", "Tid", "07:42", "Fast på skærmen", 6, true},
 	"weather":    {"Vejret", "☀", "Vejr", "8° · Skyet", "Vælg sted · Open-Meteo", 4, true},
+	"dcmap":      {"DemocracyCraft", "◉", "Medier", "Spillere på kortet", "Reveille, Hamilton og Wilderness", 4, false},
+	"dcrealty":   {"DC Realty", "▤", "Medier", "Seneste handler", "Ejendomsaktivitet på DemocracyCraft", 4, false},
+	"weekend":    {"Weekend", "◷", "Tid", "Fredag 14:30", "Tæl ned til du har fri", 4, false},
 	"rain":       {"Regnudsigt", "☂", "Vejr", "Regn kl. 14", "Bruger stedet fra Vejret", 4, false},
 	"sunlight":   {"Dagslys", "☼", "Vejr", "↑ 07:24   ↓ 17:38", "Bruger stedet fra Vejret", 4, false},
 	"nextevent":  {"Næste aftale", "◴", "Plan", "Om 42 min", "Google Kalender eller AULA", 4, false},
@@ -112,38 +148,20 @@ func (l Layout) validate() error {
 		if spec.Header != (w.Y == 0) || (w.Y == 0 && w.H != 1) {
 			return fmt.Errorf("widget %q belongs in a different row", w.ID)
 		}
-		minimum := spec.Width
-		if f := w.Focus; f != nil && (w.Type != "focus" || f.Minutes < 1 || f.Minutes > 90 || f.Until < 0 || f.Until > 253402300799 || f.Remaining < 0 || f.Remaining > f.Minutes*60 || f.Until != 0 && f.Remaining != 0) {
-			return fmt.Errorf("invalid focus timer for %q", w.ID)
+		if err := w.validateContent(); err != nil {
+			return err
 		}
-		if w.Type == "worldclock" && len(w.Lines) > 0 {
-			zone := w.Lines[0]
-			if _, err := time.LoadLocation(zone); err != nil || zone == "Local" || zone == "" {
-				return fmt.Errorf("invalid time zone for %q", w.ID)
+		if rot := w.Rotation; rot != nil {
+			if spec.Header || rot.Seconds < 30 || rot.Seconds > 60 || len(rot.Items) < 1 || len(rot.Items) > 5 {
+				return fmt.Errorf("invalid rotation for %q", w.ID)
 			}
-		}
-		if w.W < minimum {
-			return fmt.Errorf("widget %q needs at least %d columns for readable text", w.ID, minimum)
-		}
-		if !hexColor.MatchString(w.Accent) {
-			return fmt.Errorf("widget %q has invalid accent colour", w.ID)
-		}
-		if w.Weather != nil {
-			if w.Type != "weather" || w.Weather.validate() != nil {
-				return fmt.Errorf("widget %q has invalid weather location", w.ID)
-			}
-		}
-		if w.Type == "countdown" && len(w.Lines) > 0 && w.Lines[0] != "" {
-			if _, err := time.Parse("2006-01-02", w.Lines[0]); err != nil {
-				return fmt.Errorf("widget %q needs a countdown date in YYYY-MM-DD format", w.ID)
-			}
-		}
-		if utf8.RuneCountInString(w.Title) > 48 || len(w.Lines) > 5 || strings.ContainsAny(w.Title, "\r\n\x00") {
-			return fmt.Errorf("widget %q has invalid title or too many lines", w.ID)
-		}
-		for _, line := range w.Lines {
-			if utf8.RuneCountInString(line) > 80 || strings.ContainsAny(line, "\r\n\x00") {
-				return fmt.Errorf("widget %q has invalid content", w.ID)
+			for _, item := range rot.Items {
+				if alt, ok := widgetTypes[item.Type]; !ok || alt.Header {
+					return fmt.Errorf("invalid rotation item for %q", w.ID)
+				}
+				if err := w.alternate(item).validateContent(); err != nil {
+					return err
+				}
 			}
 		}
 		for y := w.Y; y < w.Y+w.H; y++ {
@@ -157,6 +175,49 @@ func (l Layout) validate() error {
 	}
 	if clocks != 1 {
 		return errors.New("layout must contain exactly one clock")
+	}
+	return nil
+}
+
+func (w Widget) validateContent() error {
+	minimum := widgetTypes[w.Type].Width
+	if f := w.Focus; f != nil && (w.Type != "focus" || f.Minutes < 1 || f.Minutes > 90 || f.Until < 0 || f.Until > 253402300799 || f.Remaining < 0 || f.Remaining > f.Minutes*60 || f.Until != 0 && f.Remaining != 0) {
+		return fmt.Errorf("invalid focus timer for %q", w.ID)
+	}
+	if w.Type == "weekend" && len(w.Lines) > 0 {
+		if _, err := time.Parse("15:04", w.Lines[0]); err != nil || len(w.Lines) != 1 || len(w.Lines[0]) != 5 {
+			return fmt.Errorf("invalid weekend start for %q", w.ID)
+		}
+	}
+	if w.Type == "worldclock" && len(w.Lines) > 0 {
+		zone := w.Lines[0]
+		if _, err := time.LoadLocation(zone); err != nil || zone == "Local" || zone == "" {
+			return fmt.Errorf("invalid time zone for %q", w.ID)
+		}
+	}
+	if w.W < minimum {
+		return fmt.Errorf("widget %q needs at least %d columns for readable text", w.ID, minimum)
+	}
+	if !hexColor.MatchString(w.Accent) {
+		return fmt.Errorf("widget %q has invalid accent colour", w.ID)
+	}
+	if w.Weather != nil {
+		if w.Type != "weather" || w.Weather.validate() != nil {
+			return fmt.Errorf("widget %q has invalid weather location", w.ID)
+		}
+	}
+	if w.Type == "countdown" && len(w.Lines) > 0 && w.Lines[0] != "" {
+		if _, err := time.Parse("2006-01-02", w.Lines[0]); err != nil {
+			return fmt.Errorf("widget %q needs a countdown date in YYYY-MM-DD format", w.ID)
+		}
+	}
+	if utf8.RuneCountInString(w.Title) > 48 || len(w.Lines) > 5 || strings.ContainsAny(w.Title, "\r\n\x00") {
+		return fmt.Errorf("widget %q has invalid title or too many lines", w.ID)
+	}
+	for _, line := range w.Lines {
+		if utf8.RuneCountInString(line) > 80 || strings.ContainsAny(line, "\r\n\x00") {
+			return fmt.Errorf("widget %q has invalid content", w.ID)
+		}
 	}
 	return nil
 }

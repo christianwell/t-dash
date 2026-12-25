@@ -135,7 +135,7 @@ func (s *hackatimeService) run(ctx context.Context, configPath string) {
 	for {
 		if layout, err := loadLayout(configPath); err == nil {
 			for _, widget := range layout.Widgets {
-				if widget.Type == "activity" {
+				if widget.uses("activity") {
 					s.refresh(ctx)
 					break
 				}

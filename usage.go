@@ -125,7 +125,7 @@ func (s *aiUsageService) run(ctx context.Context, configPath string) {
 	for {
 		if layout, err := loadLayout(configPath); err == nil {
 			for _, widget := range layout.Widgets {
-				if widget.Type == "spending" {
+				if widget.uses("spending") {
 					s.refresh(ctx)
 					break
 				}

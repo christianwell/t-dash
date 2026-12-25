@@ -9,6 +9,14 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <section id="offline" class="pairing" hidden>
+    <div class="pair-card">
+      <span class="eyebrow">DASHBOARDOS · OFFLINE</span>
+      <h1>Ingen forbindelse til TV’et</h1>
+      <p>Tjek, at din Pi er tændt og på netværket. Dit layout er ikke ændret.</p>
+      <button id="retry" class="primary" type="button">Prøv igen</button>
+    </div>
+  </section>
   <section id="pairing" class="pairing" hidden>
     <div class="pair-card">
       <div class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -31,7 +39,7 @@
     </header>
 
     <div class="heading">
-      <div><span class="eyebrow">DIT DASHBOARD / REDIGER</span><h1>Form din skærm.</h1><p>Vælg en boks for at flytte den, ændre indhold eller justere farven.</p></div>
+      <div><span class="eyebrow">DIT DASHBOARD / REDIGER</span><h1>Form din skærm.</h1><p>Tilføj en boks fra galleriet, eller vælg en på skærmen for at ændre den.</p></div>
       <button id="save" class="primary save" type="button" disabled>Gem på skærmen <span aria-hidden="true">↗</span></button>
     </div>
 
@@ -39,16 +47,27 @@
       <section class="preview-panel" aria-labelledby="preview-heading">
         <div class="section-heading"><div><span class="eyebrow">01 / DET DU SER</span><h2 id="preview-heading">Skærmvisning <span class="pill">16:9</span></h2></div><span id="preview-state" class="hint">Live forhåndsvisning</span></div>
         <div id="screen" class="screen"><img id="preview" alt="Forhåndsvisning af TV-skærmen" draggable="false"><div id="hotspots" class="hotspots" aria-label="Vælg en boks på skærmen"></div></div>
-        <p class="preview-tip">Tryk på en boks for at redigere den. Træk for at flytte, eller brug felterne nedenfor. Ændringer vises først på TV’et, når du gemmer.</p>
+        <div class="preview-tools"><p class="preview-tip">Vælg en boks for at redigere den, eller træk den til en ny plads.</p><button id="expand" type="button" class="subtle" disabled>Vis større ⤢</button></div>
+        <dialog id="cinema" aria-label="TV-visning"><form method="dialog"><button class="subtle">Luk ×</button></form><img id="large-preview" alt="TV-visning uden redigeringsfelter"></dialog>
         <div class="actions"><button id="undo" class="subtle" type="button" disabled>Fortryd trin</button><button id="redo" class="subtle" type="button" disabled>Gendan trin</button><button id="reload" class="subtle" type="button">Kassér kladde</button><button id="export" class="subtle" type="button">Eksportér JSON ↗</button><button id="reset" class="subtle danger-text" type="button">Nulstil layout</button></div>
       </section>
 
       <aside class="inspector" aria-label="Rediger bokse">
         <div class="section-heading"><div><span class="eyebrow">02 / DINE BOKSE</span><h2>Indstillinger</h2></div><span id="count" class="pill">6 bokse</span></div>
-        <button id="add" class="primary" type="button">Åbn boksgalleri <span>＋</span></button>
+        <button id="add" class="primary" type="button">Tilføj en boks <span>＋</span></button>
         <div id="widget-list" class="widget-list" aria-label="Bokse"></div>
         <div id="details" class="details">
           <div class="details-heading"><div><span class="eyebrow">VALGT BOKS</span><h3 id="selected-name">Vælg en boks</h3></div><span id="selected-type" class="pill"></span></div>
+          <section id="rotation" hidden>
+            <label for="rotation-add">Automatisk rotation</label>
+            <select id="rotation-add"></select>
+            <div id="rotation-options" hidden>
+              <label for="rotation-interval">Skift visning</label><select id="rotation-interval"></select>
+              <p class="weather-credit">Tomme visninger og musik på pause springes over. Hvis ingen er klar, vises den første.</p>
+              <label for="rotation-edit">Rediger visning</label>
+              <div class="rotation-row"><select id="rotation-edit"></select><button class="subtle danger-text" id="rotation-remove" type="button">Fjern</button></div>
+            </div>
+          </section>
           <label for="title">Overskrift <span class="optional">valgfri</span></label><input id="title" maxlength="48" placeholder="Standardoverskrift">
           <div id="calendar-settings" class="weather-settings" hidden>
             <label for="calendar-url">Privat iCal-adresse</label>
@@ -98,6 +117,9 @@
           <div id="system-settings" class="weather-settings" hidden>
             <p class="weather-status">Systemboksen viser live temperatur, hukommelse, belastning og oppetid fra selve Pi’en. Der er ingen demotekst at redigere.</p>
           </div>
+          <p id="dcmap-help" class="weather-credit" hidden>Viser kun spillere, der er synlige på <a href="https://map.democracycraft.net/" target="_blank" rel="noopener noreferrer">DemocracyCraft-kortet</a>. Opdateres hvert minut.</p>
+          <p id="dcrealty-help" class="weather-credit" hidden>De seneste hændelser fra <a href="https://realty.democracycraft.net/" target="_blank" rel="noopener noreferrer">DemocracyCraft Realty</a>. Opdateres hvert minut.</p>
+          <div id="weekend-settings" hidden><label for="friday">Fri om fredagen</label><input id="friday" type="time" required></div>
           <div id="zone-settings" hidden><label for="zone">Tidszone</label><select id="zone"></select></div>
           <div id="focus-settings" hidden>
             <label for="duration">Varighed</label><select id="duration"></select>
@@ -113,9 +135,11 @@
           <button id="remove" class="remove" type="button">Fjern denne boks <span aria-hidden="true">×</span></button>
         </div>
         <dialog id="gallery" aria-labelledby="gallery-title">
-          <div class="section-heading"><div><span class="eyebrow">DASHBOARDOS / EKSEMPLER</span><h2 id="gallery-title">Boksgalleri</h2></div><button class="subtle" id="close-gallery" type="button">Luk ×</button></div>
+          <div class="section-heading"><div><span class="eyebrow">VÆLG HVAD DU VIL VISE</span><h2 id="gallery-title">Tilføj en boks</h2></div><button class="subtle" id="close-gallery" type="button">Luk ×</button></div>
+          <p id="gallery-help" class="gallery-help"></p>
+          <label class="gallery-label" for="target">Hvor skal den vises?</label>
           <select id="target" aria-label="Placering"></select>
-          <div class="filters"><input id="search" type="search" placeholder="Søg i bokse" aria-label="Søg i bokse"><select id="category" aria-label="Kategori"></select></div>
+          <div class="filters"><input id="search" type="search" placeholder="Søg efter fx kalender eller musik" aria-label="Søg i bokse"><select id="category" aria-label="Kategori"></select></div>
           <div id="choices"></div>
         </dialog>
         <div class="tv-row">

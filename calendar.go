@@ -242,7 +242,7 @@ func (s *calendarService) run(ctx context.Context, configPath string) {
 	for {
 		if layout, err := loadLayout(configPath); err == nil {
 			for _, widget := range layout.Widgets {
-				if widget.Type == "agenda" || widget.Type == "nextevent" {
+				if widget.uses("agenda") || widget.uses("nextevent") {
 					s.refresh(ctx)
 					break
 				}

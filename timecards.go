@@ -85,6 +85,19 @@ func (p *painter) timeCard(r image.Rectangle, now time.Time, w Widget, accent co
 	var status, value, detail string
 	var progress float64
 	switch w.Type {
+	case "weekend":
+		if title == "" {
+			title = "Til weekend"
+		}
+		clock := widgetLine(w, 0, "14:30")
+		end, _ := time.Parse("15:04", clock)
+		friday := time.Date(now.Year(), now.Month(), now.Day()+int(time.Friday-now.Weekday()), end.Hour(), end.Minute(), 0, 0, now.Location())
+		if now.Weekday() == time.Sunday || !now.Before(friday) {
+			value, detail = "Weekend!", "God fornøjelse"
+		} else {
+			minutes := int((friday.Sub(now) + time.Minute - 1) / time.Minute)
+			value, detail = fmt.Sprintf("%d t %02d min", minutes/60, minutes%60), "Fredag kl. "+clock
+		}
 	case "worldclock":
 		city, clock, date := worldClockText(w, now)
 		if title == "" || strings.EqualFold(title, "Verdensur") {
@@ -108,7 +121,7 @@ func (p *painter) timeCard(r image.Rectangle, now time.Time, w Widget, accent co
 	p.rounded(r, 20, card)
 	x, y, limit := r.Min.X+30, r.Min.Y, r.Dx()-60
 	valueY, detailY, size, detailSize := r.Dy()/2+14, r.Dy()/2+74, 82, 29
-	if w.Type == "nextevent" {
+	if w.Type == "nextevent" || w.Type == "weekend" {
 		size = 52
 	}
 	if r.Dy() <= 200 {

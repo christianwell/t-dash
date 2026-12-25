@@ -89,6 +89,63 @@ func TestWidgetSettings(t *testing.T) {
 	}
 }
 
+func TestRotationSettings(t *testing.T) {
+	for _, tc := range []struct {
+		card, seconds int
+		item          RotationItem
+		valid         bool
+	}{
+		{0, 30, RotationItem{Type: "month"}, false},
+		{1, 45, RotationItem{Type: "note"}, false},
+		{2, 30, RotationItem{Type: "weather"}, false},
+		{2, 60, RotationItem{Type: "clock"}, false},
+		{2, 60, RotationItem{Type: "unknown"}, false},
+		{2, 29, RotationItem{Type: "month"}, false},
+		{2, 61, RotationItem{Type: "month"}, false},
+		{2, 30, RotationItem{Type: "month"}, true},
+		{2, 60, RotationItem{Type: "weekend", Lines: []string{"13:25"}}, true},
+		{2, 45, RotationItem{Type: "weekend", Lines: []string{"25:01"}}, false},
+		{2, 37, RotationItem{Type: "countdown", Lines: []string{"2026-02-30"}}, false},
+	} {
+		l := sample(t)
+		l.Widgets[tc.card].Rotation = &Rotation{Seconds: tc.seconds, Items: []RotationItem{tc.item}}
+		if err := l.validate(); (err == nil) != tc.valid {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}
+
+func TestRotationSkipsIdleAndPreservesCard(t *testing.T) {
+	l := sample(t)
+	card := l.Widgets[4]
+	services := renderServices{spotify: &spotifyService{status: "idle"}}
+	check := func(seconds int64, want string) {
+		t.Helper()
+		got, _ := services.visible(card, l, time.Unix(seconds, 0))
+		if got.Type != want || bounds(got) != bounds(card) || got.Accent != card.Accent || got.ID != card.ID {
+			t.Fatalf("at %d: wanted %s in original slot, got %+v", seconds, want, got)
+		}
+	}
+	check(0, "music")
+	card.Rotation = &Rotation{Seconds: 37, Items: []RotationItem{{Type: "tasks"}, {Type: "month"}, {Type: "note", Lines: []string{"Plan"}}}}
+	check(0, "month")
+	check(36, "month")
+	check(37, "note")
+	check(74, "month")
+	services.spotify.track = &spotifyTrack{Title: "Live"}
+	services.spotify.status = "live"
+	check(0, "music")
+	check(37, "month")
+	check(74, "note")
+	check(111, "music")
+	card.Rotation.Disabled = true
+	check(37, "music")
+	card.Rotation.Disabled = false
+	card.Rotation.Items = card.Rotation.Items[:1]
+	services.spotify.status = "idle"
+	check(37, "music")
+}
+
 func TestCountdownDates(t *testing.T) {
 	loc, err := time.LoadLocation("Europe/Copenhagen")
 	if err != nil {

@@ -26,9 +26,19 @@ Select **Vejret**, search for a place and select one of the matches, then save. 
 
 ### Widget gallery
 
-Open **Åbn boksgalleri** to search or filter by category. The placement menu offers free space when available, otherwise it names the box to replace. **Udskift denne boks** keeps the selected position, size and accent. Undo restores the old contents. Save to apply changes to the TV.
+Choose **Tilføj en boks** to browse widgets grouped by purpose (Plan, Tid, Vejr, Medier, Teknik), search by name or use the group filter. The editor finds a free position automatically. If the screen is full, choose which existing box to replace in **Hvor skal den vises?**; unavailable choices explain when a wider box or free space is needed. The list of existing boxes is grouped by screen row. **Udskift denne boks** keeps the selected position, size and accent. After choosing a widget, adjust it in the settings below and save to apply changes to the TV. Undo restores the old contents.
 
 **Regnudsigt** (`rain`) and **Dagslys** (`sunlight`) share the location in **Vejret**. **Næste aftale** (`nextevent`) uses the connected calendars and skips all-day and ongoing events. Without setup these cards show labeled examples. For **Verdensur** (`worldclock`), choose a time zone or set `lines[0]` to an IANA name such as `Asia/Tokyo`. **Fokusur** (`focus`) defaults to 25 minutes. Choose 1–90 minutes, start, pause, resume or reset, then save. The countdown starts at the button press and continues after closing the editor once saved.
+
+Under **Medier**, **DemocracyCraft** counts players visible on the public maps of Reveille, Hamilton and Wilderness, not everyone logged into the server. **DC Realty** shows the latest property events and in-game prices when available. Adding either card to a preview or displaying it on the TV requests the corresponding public feed, without a login. The TV refreshes about once a minute. Failed refreshes show **FORÆLDET** with the last saved reading or **OFFLINE** if none exists. Only aggregate counts and event summaries are cached, without player names or positions.
+
+Under **Tid**, **Weekend** counts down to your chosen Friday finish time (14:30 by default) and resets on Monday. In **Opgaver**, press Enter for the next task, ↑ to move a task up or ✓ to finish it. **Vis større** shows the draft without selection outlines. Save to apply changes to the TV.
+
+### Automatic rotation
+
+Select a card below the header and choose **Automatisk rotation → Tilføj en visning**. Add up to five alternatives, edit each under **Rediger visning**, and choose 30–60 seconds under **Skift visning**. The interval defaults to 45 seconds. **Slået fra** keeps your choices but only displays the original. Save to apply. Existing cards stay fixed unless you add a view. Clock and weather never rotate.
+
+The TV and preview use the same clock boundaries. Each turn shows the next eligible view, skipping idle Spotify, inactive timers, empty lists and unconfigured feeds. If none qualify, the original stays visible. All views share the card's position, size and accent.
 
 ### Offline calendar and countdown
 
@@ -54,6 +64,14 @@ HTML-login cookies are marked Secure, so use this mode only behind HTTPS. For Cl
 ```
 
 Cloudflare terminates public HTTPS and the existing outbound tunnel reaches the loopback Go service directly; no Caddy, public inbound port, or OpenAI credential is involved. The `/mcp` endpoint remains loopback-only unless OAuth MCP is explicitly enabled below.
+
+### Link a separate public editor to the TV
+
+The optional `DASHBOARDOS_TV_LINK` directory is for an editor-only host with HTML login and a public OAuth URL. The TV remains the only source of layouts, previews, integrations and MCP actions. The public host keeps its login and OAuth clients. If the TV goes offline, the editor returns 503 instead of writing its old local layout.
+
+The deployed editor uses `~/.local/state/dashboardos/link` (0700), `~/.local/lib/dashboardos/tv.conf`, and the `dashboardos-link.service`, `dashboardos-stream.socket` and `dashboardos-stream@.service` user units in `scripts/`. The link unit needs lingering enabled, a private `~/.ssh/dashboardos-tv` key and the verified TV host key pinned in `~/.ssh/dashboardos-tv.hosts`. Enable only `dashboardos-link.service`; it starts the private socket. Never redirect its session output to a terminal or journal.
+
+On the TV Pi, install `scripts/dashboardos-link.py` as `~/.local/lib/dashboardos-link` (0700) for a journal-reading user with OpenBSD netcat. Authorize only the dedicated public key with `restrict,command="/home/christian/.local/lib/dashboardos-link"` (adjust the absolute path for another user). The helper pairs over loopback, caches the session privately per service invocation and allows only a fixed connection to DashboardOS. To disconnect, stop and disable the link, stop the stream socket, remove the dedicated authorized key, and remove the editor's link override before restarting it. The separate public layout is not merged or overwritten.
 
 ## Spotify playback
 

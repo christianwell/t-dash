@@ -296,7 +296,7 @@ func (s *spotifyService) run(ctx context.Context, configPath string) {
 	for {
 		if layout, err := loadLayout(configPath); err == nil {
 			for _, w := range layout.Widgets {
-				if w.Type == "music" {
+				if w.uses("music") {
 					s.refresh(ctx)
 					break
 				}

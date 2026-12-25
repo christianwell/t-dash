@@ -4,7 +4,7 @@ const nowSeconds = () => Math.floor(Date.now() / 1000) + clockOffset
 const usesCalendar = (w) => ['agenda', 'nextevent'].includes(w?.type)
 const defaults = {
   clock: ['Automatisk hilsen'], weather: ['6°', 'Eksempelby · skyet'],
-  agenda: ['Dialogmøde', 'Fælles aktivitet', '15 DEC', '28 JAN'], tasks: ['Skriv oplæg til mødet', 'Gennemgå noter', 'Send opfølgning'], note: ['Skriv en note', 'Den kan også vises med MCP'],
+  agenda: ['Dialogmøde', 'Fælles aktivitet', '15 DEC', '28 JAN'], note: ['Skriv en note', 'Den kan også vises med MCP'],
   music: ['Stille aftener', 'Demoartist · eksempel, ikke live'], activity: ['Ingen aktivitet', 'Ingen konto tilsluttet'],
   spending: ['Ingen data', 'Ingen konto tilsluttet'], system: ['Pi-test afventer', 'Ingen live-status'], month: [], countdown: ['ÅÅÅÅ-MM-DD']
 }
@@ -37,14 +37,19 @@ function notice(text, error = false) {
 }
 
 function clone(value) { return JSON.parse(JSON.stringify(value)) }
-function chosen() { return layout?.widgets.find((item) => item.id === selected) }
+let slide = 0
+function card(draft = layout) { return draft?.widgets.find(item => item.id === selected) }
+function chosen(draft = layout) {
+  const w = card(draft)
+  return w?.rotation?.items[slide - 1] || w
+}
 function isDirty() { return JSON.stringify(layout) !== JSON.stringify(saved) }
 function syncSave() { $('save').disabled = !isDirty(); $('save-bottom').disabled = !isDirty() }
 function syncHistory() { $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length }
 
 function remember(group = null) {
   if (group === null || group !== historyGroup) {
-    undoStack.push({ layout: clone(layout), selected })
+    undoStack.push({ layout: clone(layout), selected, slide })
     if (undoStack.length > 50) undoStack.shift()
   }
   redoStack.length = 0
@@ -54,10 +59,11 @@ function remember(group = null) {
 
 function restore(source, destination) {
   if (!source.length) return
-  destination.push({ layout: clone(layout), selected })
+  destination.push({ layout: clone(layout), selected, slide })
   const previous = source.pop()
   layout = previous.layout
   selected = previous.selected
+  slide = previous.slide
   historyGroup = null
   syncHistory(); syncSave(); renderList(); renderHotspots(); showDetails(); schedulePreview()
 }
@@ -142,20 +148,30 @@ function renderList() {
   const list = $('widget-list')
   list.replaceChildren()
   $('count').textContent = `${layout.widgets.length} bokse`
-  for (const w of layout.widgets) {
-    const button = document.createElement('button'), badge = document.createElement('span'), title = document.createElement('span'), meta = document.createElement('span')
-    button.type = 'button'
-    button.className = `widget-item${w.id === selected ? ' selected' : ''}`
-    badge.className = 'badge'; badge.textContent = registry[w.type].Icon
-    title.className = 'name'; title.textContent = w.title || registry[w.type].Name
-    meta.className = 'meta'; meta.textContent = `R${w.y + 1} · ${w.w}/12`
-    button.append(badge, title, meta)
-    button.addEventListener('click', () => select(w.id))
-    list.append(button)
+  const areas = ['Øverst på skærmen', 'Store bokse', 'Nederste række']
+  for (let row = 0; row < 3; row++) {
+    const widgets = layout.widgets.filter(w => w.y === row).sort((a, b) => a.x - b.x)
+    if (!widgets.length) continue
+    const heading = document.createElement('h3')
+    heading.className = 'widget-group-title'
+    heading.textContent = areas[row]
+    list.append(heading)
+    for (const w of widgets) {
+      const button = document.createElement('button'), badge = document.createElement('span'), title = document.createElement('span'), meta = document.createElement('span')
+      button.type = 'button'
+      button.className = `widget-item${w.id === selected ? ' selected' : ''}`
+      badge.className = 'badge'; badge.textContent = registry[w.type].Icon
+      title.className = 'name'; title.textContent = w.title || registry[w.type].Name
+      meta.className = 'meta'; meta.textContent = registry[w.type].Name === title.textContent ? `${w.w}/12` : registry[w.type].Name
+      if (w.rotation && !w.rotation.disabled) meta.textContent = `↻ ${w.rotation.seconds} s`
+      button.append(badge, title, meta)
+      button.addEventListener('click', () => select(w.id))
+      list.append(button)
+    }
   }
 }
 
-function select(id) { historyGroup = null; selected = id; renderList(); renderHotspots(); showDetails(); refreshWeatherStatus() }
+function select(id) { historyGroup = null; selected = id; slide = 0; renderList(); renderHotspots(); showDetails(); refreshWeatherStatus() }
 
 async function refreshSpotifyStatus() {
   if (chosen()?.type !== 'music') return
@@ -327,15 +343,123 @@ function options(id, from, to, current, label) {
   el.value = String(current)
 }
 
+function showTasks(w) {
+  const tasks = (w.lines || []).filter(text => text?.trim())
+  const help = document.createElement('p')
+  help.className = 'weather-credit'
+  $('lines').append(help)
+  function update(next, group = null) {
+    // An omitted lines field means demo tasks, even after saving an empty list.
+    change(draft => { chosen(draft).lines = next.length ? next : [''] }, group !== null, group)
+  }
+  for (let i = 0; i < 5; i++) {
+    const row = document.createElement('div'), input = document.createElement('input')
+    row.className = 'task-row'
+    input.maxLength = 80
+    input.value = tasks[i] || ''
+    input.placeholder = `Ny opgave · ${i+1}/5`
+    input.setAttribute('aria-label', `Opgave ${i+1}`)
+    input.enterKeyHint = i === 4 ? 'done' : 'next'
+    const done = document.createElement('button'), up = document.createElement('button')
+    done.className = up.className = 'subtle'
+    done.textContent = '✓'; up.textContent = '↑'
+    done.title = `Afslut opgave ${i+1}`; up.title = `Flyt opgave ${i+1} op`
+    done.setAttribute('aria-label', done.title); up.setAttribute('aria-label', up.title)
+    done.onclick = () => update(tasks.filter((_, index) => index !== i))
+    up.onclick = () => {
+      const next = tasks.slice()
+      next.splice(i-1, 0, ...next.splice(i, 1))
+      update(next)
+    }
+    row.append(done, input, up)
+    $('lines').append(row)
+    input.oninput = () => {
+      tasks[i] = input.value
+      update(tasks.filter(text => text.trim()), input)
+      syncRows()
+    }
+    input.onblur = () => { historyGroup = null }
+    input.onkeydown = event => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        if (row.nextElementSibling && !row.nextElementSibling.hidden) row.nextElementSibling.querySelector('input').focus()
+        else input.blur()
+      }
+    }
+  }
+  function syncRows() {
+    help.textContent = !chosen().lines ? 'Din første opgave erstatter eksemplerne.' : '✓ afslutter en opgave. ↑ flytter den en plads op.'
+    const last = tasks.findLastIndex(text => text?.trim())
+    $('lines').querySelectorAll('.task-row').forEach((row, i) => {
+      row.hidden = i > last + 1
+      row.firstElementChild.disabled = !tasks[i]?.trim()
+      row.lastElementChild.disabled = !tasks[i]?.trim() || !tasks[i-1]?.trim()
+    })
+  }
+  syncRows()
+}
+
+function showRotation(base) {
+  $('rotation').hidden = registry[base.type].Header
+  const rotation = base.rotation
+  if (!rotation?.items[slide - 1]) slide = 0
+  if ($('rotation').hidden) return
+  const full = rotation?.items.length >= 5
+  $('rotation-add').disabled = full
+  const choices = Object.entries(registry).filter(([, spec]) => !spec.Header && spec.Width <= base.w)
+  choices.sort((a, b) => a[1].Name.localeCompare(b[1].Name, 'da'))
+  $('rotation-add').replaceChildren(new Option(full ? 'Alle seks pladser er i brug' : '＋ Tilføj en visning', ''), ...choices.map(([type, spec]) => new Option(spec.Name, type)))
+  $('rotation-options').hidden = !rotation
+  if (!rotation) return
+  $('rotation-interval').replaceChildren(new Option('Slået fra · vis kun den første', '0'), ...Array.from({length: 31}, (_, i) => new Option(`Hvert ${i + 30}. sekund`, i + 30)))
+  $('rotation-interval').value = rotation.disabled ? '0' : rotation.seconds
+  $('rotation-edit').replaceChildren(...[base, ...rotation.items].map((item, i) => new Option(`${i+1} · ${item.title || registry[item.type].Name}`, i)))
+  $('rotation-edit').value = slide
+  $('rotation-remove').hidden = !slide
+}
+
+$('rotation-add').onchange = event => {
+  const type = event.target.value
+  if (!type) return
+  if (change(draft => {
+    const base = card(draft)
+    base.rotation ||= { seconds: 45, items: [] }
+    delete base.rotation.disabled
+    base.rotation.items.push({ type })
+  }, true)) {
+    slide = card().rotation.items.length
+    showDetails()
+  }
+}
+$('rotation-edit').onchange = event => { historyGroup = null; slide = Number(event.target.value); showDetails() }
+$('rotation-interval').onchange = event => change(draft => {
+  const rotation = card(draft).rotation
+  const seconds = Number(event.target.value)
+  if (seconds) { rotation.seconds = seconds; delete rotation.disabled }
+  else rotation.disabled = true
+})
+$('rotation-remove').onclick = () => {
+  change(draft => {
+    const base = card(draft)
+    base.rotation.items.splice(slide - 1, 1)
+    if (!base.rotation.items.length) delete base.rotation
+  })
+}
+
 function showDetails() {
+  const base = card()
+  if (base) showRotation(base)
   const w = chosen()
   $('details').hidden = !w
   if (!w) return
   const spec = registry[w.type]
-  $('selected-name').textContent = w.title || spec.Name
-  $('selected-type').textContent = spec.Category.toUpperCase()
+  $('selected-name').textContent = base.title || registry[base.type].Name
+  $('selected-type').textContent = registry[base.type].Category.toUpperCase()
   $('replace').hidden = spec.Header
   $('zone-settings').hidden = w.type !== 'worldclock'
+  $('dcmap-help').hidden = w.type !== 'dcmap'
+  $('dcrealty-help').hidden = w.type !== 'dcrealty'
+  $('weekend-settings').hidden = w.type !== 'weekend'
+  if (w.type === 'weekend') $('friday').value = w.lines?.[0] || '14:30'
   $('focus-settings').hidden = w.type !== 'focus'
   $('forecast-help').hidden = !['rain', 'sunlight'].includes(w.type)
   if (w.type === 'worldclock') {
@@ -353,7 +477,7 @@ function showDetails() {
   $('title').placeholder = spec.Name
   $('remove').disabled = w.type === 'clock'
   $('remove').hidden = w.type === 'clock'
-  $('accent').value = w.accent
+  $('accent').value = base.accent
   const lines = $('lines')
   lines.replaceChildren()
   $('calendar-settings').hidden = !usesCalendar(w)
@@ -371,7 +495,8 @@ function showDetails() {
   $('weather-results').replaceChildren()
   $('weather-status').textContent = w.weather ? 'Vejrdata opdateres efter du gemmer stedet.' : 'Eksempeldata vises, indtil du vælger og gemmer et sted.'
   lines.hidden = ['system', 'activity', 'spending'].includes(w.type) || w.type === 'agenda' && calendarConnected || w.type === 'weather' && !!w.weather || w.type === 'music' && spotifyConnected
-  const lineCount = ['note', 'tasks'].includes(w.type) ? 5 : defaults[w.type]?.length || 0
+  if (w.type === 'tasks') showTasks(w)
+  const lineCount = w.type === 'note' ? 5 : defaults[w.type]?.length || 0
   for (let index = 0; index < lineCount; index++) {
     const fallback = defaults[w.type][index] || ''
     const label = document.createElement('label'), input = document.createElement('input')
@@ -384,20 +509,26 @@ function showDetails() {
     label.textContent = w.type === 'clock' ? 'Hilsen' : w.type === 'weather' && index === 0 ? 'Temperatur' : w.type === 'agenda' ? ['Aftale 1', 'Aftale 2', 'Dato 1', 'Dato 2'][index] : `Tekst ${index + 1}`
     if (w.type === 'countdown') label.textContent = 'Dato · tæller kalenderdage i dansk tid'
     input.addEventListener('input', () => change((draft) => {
-      const active = draft.widgets.find((item) => item.id === selected)
+      const active = chosen(draft)
       active.lines ||= []
       active.lines[index] = input.value
     }, true, input.id))
     input.addEventListener('blur', () => { historyGroup = null })
     lines.append(label, input)
   }
-  options('position-x', 0, 11, w.x, (n) => n + 1)
-  options('position-y', spec.Header ? 0 : 1, spec.Header ? 0 : 2, w.y, (n) => n + 1)
-  options('position-w', spec.Width, 12, w.w, (n) => `${n} kolonner`)
-  options('position-h', 1, w.y === 2 || w.y === 0 ? 1 : 2, w.h, (n) => `${n} række${n > 1 ? 'r' : ''}`)
+  options('position-x', 0, 11, base.x, (n) => n + 1)
+  options('position-y', spec.Header ? 0 : 1, spec.Header ? 0 : 2, base.y, (n) => n + 1)
+  options('position-w', registry[base.type].Width, 12, base.w, (n) => `${n} kolonner`)
+  options('position-h', 1, base.y === 2 || base.y === 0 ? 1 : 2, base.h, (n) => `${n} række${n > 1 ? 'r' : ''}`)
 }
 
-function schedulePreview() {
+$('expand').onclick = () => {
+  $('large-preview').src = previewUrl
+  $('cinema').showModal()
+  schedulePreview()
+}
+
+function schedulePreview(retry = true) {
   clearTimeout(previewTimer)
   const seq = ++previewSequence
   $('preview-state').textContent = 'Opdaterer …'
@@ -408,11 +539,24 @@ function schedulePreview() {
       if (seq !== previewSequence) return
       const url = URL.createObjectURL(blob)
       $('preview').src = url
+      $('expand').disabled = false
+      if ($('cinema').open) $('large-preview').src = url
       if (previewUrl) URL.revokeObjectURL(previewUrl)
       previewUrl = url
       $('preview-state').textContent = isDirty() ? 'Ikke gemt endnu' : 'Skærmen er opdateret'
-      if (!document.hidden && layout.widgets.some(w => w.focus?.until > nowSeconds())) {
-        previewTimer = setTimeout(schedulePreview, 1000)
+      if (!document.hidden) {
+        let delay = Infinity
+        const now = nowSeconds()
+        for (const w of layout.widgets) {
+          const interval = !w.rotation?.disabled && w.rotation?.seconds
+          if (interval) delay = Math.min(delay, interval - now % interval)
+          for (const item of interval ? [w, ...w.rotation.items] : [w]) {
+            if (item.focus?.until > now) delay = 1
+            if (['dcmap', 'dcrealty'].includes(item.type)) delay = Math.min(delay, retry ? 4 : 60)
+            if (item.type === 'weekend') delay = Math.min(delay, 60 - now % 60)
+          }
+        }
+        if (Number.isFinite(delay)) previewTimer = setTimeout(() => schedulePreview(false), delay * 1000)
       }
     } catch (error) { if (seq === previewSequence) notice(error.message, true) }
   }, 380)
@@ -425,10 +569,11 @@ async function load() {
     registry = data.registry
     clockOffset = data.now - Math.floor(Date.now() / 1000)
     layout = data.layout; saved = clone(layout); revision = data.revision
+    slide = 0
     undoStack.length = 0; redoStack.length = 0; historyGroup = null; syncHistory()
-    htmlLogin = !!data.htmlLogin
+    htmlLogin = res.headers.get('X-DashboardOS-HTML-Login') === 'true'
     $('logout').hidden = !htmlLogin
-    $('pairing').hidden = true; $('app').hidden = false
+    $('offline').hidden = true; $('pairing').hidden = true; $('app').hidden = false
     selected = layout.widgets.some((w) => w.id === selected) ? selected : layout.widgets.find((w) => w.type !== 'clock')?.id
     syncSave()
     renderList(); renderHotspots(); showDetails(); schedulePreview()
@@ -438,10 +583,13 @@ async function load() {
   } catch (error) {
     if (error.status === 401 && (htmlLogin || error.htmlLogin)) { window.location.assign('/login') }
     else if (error.status === 401) { $('app').hidden = true; $('pairing').hidden = false }
+    else if (!layout && error.htmlLogin) { $('offline').hidden = false }
+    else if (layout) notice(error.message, true)
     else { $('pairing').hidden = false; notice(error.message, true) }
   }
 }
 
+$('retry').onclick = load
 $('logout').addEventListener('click', async () => {
   try { await request('/api/logout', 'POST', {}) } catch (error) { notice(error.message, true); return }
   window.location.assign('/login')
@@ -595,7 +743,11 @@ $('update-install').addEventListener('click', async () => {
 for (const key of ['x', 'y', 'w', 'h']) $('position-' + key).addEventListener('change', (event) => {
   change((draft) => { draft.widgets.find((item) => item.id === selected)[key] = Number(event.target.value) })
 })
-$('title').addEventListener('input', (event) => change((draft) => { draft.widgets.find((w) => w.id === selected).title = event.target.value }, true, 'title'))
+$('title').addEventListener('input', (event) => {
+  change(draft => { chosen(draft).title = event.target.value }, true, 'title')
+  if (!slide) $('selected-name').textContent = card().title || registry[card().type].Name
+  if (card().rotation) $('rotation-edit').options[slide].text = `${slide+1} · ${chosen().title || registry[chosen().type].Name}`
+})
 $('title').addEventListener('blur', () => { historyGroup = null })
 $('accent').addEventListener('input', (event) => change((draft) => { draft.widgets.find((w) => w.id === selected).accent = event.target.value }, true, 'accent'))
 $('accent').addEventListener('change', () => { historyGroup = null })
@@ -607,65 +759,87 @@ $('remove').addEventListener('click', () => {
   if (w?.type === 'clock') return
   change((draft) => { draft.widgets = draft.widgets.filter((item) => item.id !== selected) })
   selected = layout.widgets.find((item) => item.type !== 'clock')?.id
+  slide = 0
   renderList(); renderHotspots(); showDetails()
 })
 function freeWidget(type) {
   const { Header, Width } = registry[type]
   for (const y of Header ? [0] : [1, 2]) for (let x = 0; x <= 12 - Width; x++) {
-    const widget = { id: `${type}-${Date.now().toString(36)}`, type, x, y, w: Width, h: 1, accent: '#93efbc' }
+    const widget = { id: `${type}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, type, x, y, w: Width, h: 1, accent: '#93efbc' }
     if (!check({ widgets: [...layout.widgets, widget] })) return widget
   }
 }
 
+const categoryOrder = ['Plan', 'Tid', 'Vejr', 'Medier', 'Teknik']
 function openGallery(replace) {
   const targets = layout.widgets.filter(w => !registry[w.type].Header)
   const target = $('target')
-  target.replaceChildren(new Option('Tilføj på en ledig plads', ''))
-  for (const w of targets) target.add(new Option(`Udskift ${w.title || registry[w.type].Name} · række ${w.y + 1}, kolonne ${w.x + 1}`, w.id))
+  target.replaceChildren(new Option('Tilføj på en ledig plads (anbefalet)', ''))
+  for (const w of targets) target.add(new Option(`Udskift ${w.title || registry[w.type].Name} · ${w.y === 1 ? 'stor boks' : 'nederste række'}, kolonne ${w.x + 1}`, w.id))
   target.options[0].disabled = !Object.keys(registry).some(type => type !== 'clock' && freeWidget(type))
   if (replace || target.options[0].disabled) target.value = targets.find(w => w.id === selected)?.id || targets[0]?.id || ''
   $('search').value = ''
   const categories = new Set(Object.values(registry).map(s => s.Category))
-  $('category').replaceChildren(new Option('Alle kategorier', ''), ...[...categories].sort().map(c => new Option(c, c)))
+  $('category').replaceChildren(new Option('Alle grupper', ''), ...categoryOrder.filter(c => categories.has(c)).map(c => new Option(c, c)))
   renderGallery()
   $('gallery').showModal()
+  $('search').focus()
 }
 
 function renderGallery() {
   const list = $('choices'), target = layout.widgets.find(w => w.id === $('target').value)
   const query = $('search').value.trim().toLowerCase()
   list.replaceChildren()
-  for (const [type, spec] of Object.entries(registry).sort((a,b) => a[1].Name.localeCompare(b[1].Name, 'da'))) {
-    if (type === 'clock' || type === target?.type || (target && (spec.Header || target.w < spec.Width))) continue
-    if ($('category').value && spec.Category !== $('category').value) continue
-    if (!`${spec.Name} ${spec.Hint} ${type}`.toLowerCase().includes(query)) continue
-    const widget = target ? { id: target.id, type, x: target.x, y: target.y, w: target.w, h: target.h, accent: target.accent } : freeWidget(type)
-    if (!widget) continue
-    const button = document.createElement('button')
-    button.dataset.type = type
-    const label = document.createElement('strong'), sample = document.createElement('span'), hint = document.createElement('small')
-    label.textContent = `${spec.Icon}  ${spec.Name}`
-    sample.textContent = spec.Sample
-    hint.textContent = spec.Hint
-    button.append(label, sample, hint)
-    button.onclick = () => {
-      change(draft => {
-        if (target) draft.widgets[draft.widgets.findIndex(w => w.id === target.id)] = widget
-        else draft.widgets.push(widget)
-      })
-      $('gallery').close()
-      if (selected !== widget.id) select(widget.id)
-      $('details').scrollIntoView({ block: 'nearest' })
+  $('gallery-help').textContent = target
+    ? `${$('target').options[0].disabled ? 'Der er ikke plads til en ny boks. ' : ''}Vælg en boks nedenfor. Den erstatter ${target.title || registry[target.type].Name}; placering og farve beholdes. Du kan fortryde bagefter.`
+    : 'Vælg en boks nedenfor. Vi finder selv en ledig plads. Du kan ændre den, inden du gemmer.'
+  for (const category of categoryOrder) {
+    if ($('category').value && $('category').value !== category) continue
+    const entries = Object.entries(registry).filter(([type, spec]) =>
+      type !== 'clock' && type !== target?.type && spec.Category === category &&
+      (!target || !spec.Header) && `${spec.Name} ${spec.Hint} ${type}`.toLowerCase().includes(query)
+    ).sort((a, b) => a[1].Name.localeCompare(b[1].Name, 'da'))
+    if (!entries.length) continue
+    const group = document.createElement('section'), heading = document.createElement('h3'), grid = document.createElement('div')
+    group.className = 'choice-group'; grid.className = 'choice-grid'
+    heading.textContent = category
+    group.append(heading, grid)
+    for (const [type, spec] of entries) {
+      const widget = target ? target.w >= spec.Width ? { id: target.id, type, x: target.x, y: target.y, w: target.w, h: target.h, accent: target.accent } : null : freeWidget(type)
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.dataset.type = type
+      button.disabled = !widget
+      const label = document.createElement('strong'), sample = document.createElement('span'), hint = document.createElement('small')
+      label.textContent = `${spec.Icon}  ${spec.Name}`
+      sample.textContent = spec.Sample
+      hint.textContent = widget ? spec.Hint : target ? 'Kræver en bredere boks · vælg en anden ovenfor' : 'Ingen ledig plads · vælg en boks at udskifte ovenfor'
+      button.append(label, sample, hint)
+      button.onclick = () => {
+        if (!change(draft => {
+          if (target) draft.widgets[draft.widgets.findIndex(w => w.id === target.id)] = widget
+          else draft.widgets.push(widget)
+        })) return
+        $('gallery').close()
+        select(widget.id)
+        $('details').scrollIntoView({ block: 'nearest' })
+        notice(`${spec.Name} er klar. Tilpas den herunder, og gem for at vise den på TV’et.`)
+      }
+      grid.append(button)
     }
-    list.append(button)
+    list.append(group)
   }
-  if (!list.childElementCount) list.textContent = 'Ingen match på denne plads. Prøv en anden placering eller søgning.'
+  if (!list.childElementCount) list.textContent = 'Ingen match. Prøv et andet søgeord eller en anden gruppe.'
 }
 $('add').onclick = () => openGallery(false)
 $('replace').onclick = () => openGallery(true)
 $('close-gallery').onclick = () => $('gallery').close()
 for (const id of ['search', 'category', 'target']) $(id).oninput = renderGallery
-$('zone').onchange = () => change(draft => { draft.widgets.find(w => w.id === selected).lines = [$('zone').value] })
+$('zone').onchange = () => change(draft => { chosen(draft).lines = [$('zone').value] })
+$('friday').onchange = () => {
+  if (!$('friday').value) $('friday').value = '14:30'
+  change(draft => { chosen(draft).lines = [$('friday').value] })
+}
 
 function refreshFocus() {
   const f = chosen().focus
@@ -675,7 +849,7 @@ function refreshFocus() {
 }
 function setFocus(toggle) {
   change(draft => {
-    const w = draft.widgets.find(w => w.id === selected), previous = w.focus
+    const w = chosen(draft), previous = w.focus
     const minutes = Number($('duration').value), now = nowSeconds()
     w.focus = { minutes }
     if (!toggle) return
@@ -713,7 +887,7 @@ $('reset').addEventListener('click', async () => {
     const res = await request('/api/default')
     const next = await res.json()
     if (JSON.stringify(next) !== JSON.stringify(layout)) remember()
-    layout = next; selected = layout.widgets.find((w) => w.type !== 'clock')?.id
+    layout = next; selected = layout.widgets.find((w) => w.type !== 'clock')?.id; slide = 0
     syncSave(); renderList(); renderHotspots(); showDetails(); schedulePreview()
   } catch (error) { notice(error.message, true) }
 })

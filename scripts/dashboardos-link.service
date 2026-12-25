@@ -1,0 +1,14 @@
+[Unit]
+Description=Paired DashboardOS TV session
+Requires=dashboardos-stream.socket
+After=dashboardos-stream.socket
+
+[Service]
+UMask=0077
+ExecStart=/usr/bin/ssh -F %h/.local/lib/dashboardos/tv.conf -M -T tv session
+StandardOutput=truncate:%h/.local/state/dashboardos/link/session
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

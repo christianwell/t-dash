@@ -30,6 +30,7 @@ var editorFiles embed.FS
 type editor struct {
 	path      string
 	location  *time.Location
+	dc        *dcService
 	weather   *weatherService
 	spotify   *spotifyService
 	calendar  *calendarService
@@ -41,6 +42,7 @@ type editor struct {
 	updates   *updater
 	login     *loginService
 	oauth     *oauthService
+	link      *tvLink
 	code      string
 	mu        sync.Mutex
 	sessions  map[string]bool
@@ -320,10 +322,14 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			e.oauth.challenge(w)
 			return
 		}
+		if e.link != nil {
+			e.link.ServeHTTP(w, r)
+			return
+		}
 		e.serveMCP(w, r)
 		return
 	}
-	if r.URL.Path == "/api/spotify/callback" && r.Method == http.MethodGet && e.spotify != nil {
+	if e.link == nil && r.URL.Path == "/api/spotify/callback" && r.Method == http.MethodGet && e.spotify != nil {
 		if _, local := spotifyRedirect(r); !local {
 			http.NotFound(w, r)
 			return
@@ -450,6 +456,10 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			apiError(w, http.StatusUnauthorized, "parring kræves")
 		}
+		return
+	}
+	if e.link != nil && r.URL.Path != "/api/logout" {
+		e.link.ServeHTTP(w, r)
 		return
 	}
 	switch r.URL.Path {
@@ -743,7 +753,7 @@ func (e *editor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		e.previewMu.Lock()
 		defer e.previewMu.Unlock()
-		e.preview.renderWithServices(layout, time.Now().In(e.location), renderServices{weather: e.weather, spotify: e.spotify, calendar: e.calendar, system: e.system, hackatime: e.hackatime, usage: e.usage, codex: e.codex})
+		e.preview.renderWithServices(layout, time.Now().In(e.location), renderServices{dc: e.dc, weather: e.weather, spotify: e.spotify, calendar: e.calendar, system: e.system, hackatime: e.hackatime, usage: e.usage, codex: e.codex})
 		w.Header().Set("Content-Type", "image/png")
 		if err := png.Encode(w, e.preview.img); err != nil {
 			return
